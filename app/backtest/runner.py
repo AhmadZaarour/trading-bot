@@ -3,7 +3,6 @@ import math
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import yaml
 
 from engine.portfolio import Portfolio
 from engine.precision import floor_step
@@ -287,59 +286,3 @@ class Backtester:
         if self.taker_fee <= 0:
             return 0.0
         return price * qty * self.taker_fee
-
-    # ------------------------- Stop Management -------------------------
-
-    def _move_sl_best_practice(
-        self,
-        side: str,
-        entry: float,
-        sl_initial: float,
-        sl_current: float,
-        bar_high: float,
-        bar_low: float,
-        r_trigger_be: float = 1.0,     # breakeven at +1R
-        r_trigger_trail: float = 2.0,  # start trailing at +2R
-        be_buffer: float = 0.0,
-    ) -> float:
-        """
-        Candle-safe stop management using high/low.
-        Conservative: this is applied only after confirming no TP/SL hit this bar.
-        - Moves SL to breakeven at +1R
-        - Optionally trails after +2R (locks ~1R behind extreme)
-        """
-        risk = abs(entry - sl_initial)
-        if risk <= 0:
-            return sl_current
-
-        if side == "long":
-            be_trigger = entry + r_trigger_be * risk
-            trail_trigger = entry + r_trigger_trail * risk
-
-            if bar_high >= be_trigger:
-                sl_current = max(sl_current, entry + be_buffer)
-
-            if bar_high >= trail_trigger:
-                trail_sl = bar_high - risk
-                sl_current = max(sl_current, trail_sl)
-
-            return sl_current
-
-        # short
-        be_trigger = entry - r_trigger_be * risk
-        trail_trigger = entry - r_trigger_trail * risk
-
-        if bar_low <= be_trigger:
-            sl_current = min(sl_current, entry - be_buffer)
-
-        if bar_low <= trail_trigger:
-            trail_sl = bar_low + risk
-            sl_current = min(sl_current, trail_sl)
-
-        return sl_current
-
-    # ------------------------- Export -------------------------
-
-    def _save_to_json(self, filepath: str):
-        with open(filepath, "w") as f:
-            yaml.dump({"trades": self.trades}, f)

@@ -8,7 +8,6 @@ from binance.exceptions import BinanceAPIException
 from dotenv import load_dotenv
 from requests.exceptions import RequestException
 
-from .broker_base import Broker
 from .precision import floor_step
 
 
@@ -17,7 +16,7 @@ def _decimal(value):
     return format(Decimal(str(value)), "f")
 
 
-class BinanceFuturesBroker(Broker):
+class BinanceFuturesBroker:
     """USD-M futures adapter for one-way position mode."""
 
     def __init__(self, testnet: bool = True):

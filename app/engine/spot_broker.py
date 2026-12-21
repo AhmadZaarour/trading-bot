@@ -1,15 +1,12 @@
-from __future__ import annotations
-
-from .broker_base import Broker
-from dotenv import load_dotenv
-from binance.client import Client
-
 import os
 from decimal import Decimal, ROUND_DOWN
 from typing import Any, Dict, Optional, Tuple
 
+from binance.client import Client
+from dotenv import load_dotenv
 
-class SpotBroker(Broker):
+
+class SpotBroker:
     """
     Spot broker for USDT quote pairs.
     Assumes your strategy decides symbol + TP/SL.
@@ -18,35 +15,20 @@ class SpotBroker(Broker):
 
     def __init__(self, testnet: bool = True):
         load_dotenv()
-        if testnet:
-            self.client = Client(
-                os.getenv("API_SPOT"),
-                os.getenv("API_SPOT_SECRET"),
-                testnet=True,
-            )
-        else:
-            self.client = Client(
-                os.getenv("API_KEY"),
-                os.getenv("API_SECRET"),
-            )
-
+        key, secret = ("API_SPOT", "API_SPOT_SECRET") if testnet else ("API_KEY", "API_SECRET")
+        self.client = Client(os.getenv(key), os.getenv(secret), testnet=testnet)
         self._symbol_info_cache: Dict[str, Dict[str, Any]] = {}
 
     # ---------- balances / positions ----------
 
     def get_usdt_free(self) -> float:
-        bal = self.client.get_asset_balance(asset="USDT")
-        return float(bal["free"]) if bal else 0.0
+        return self.get_asset_balance("USDT")[0]
 
     def get_asset_balance(self, asset: str) -> Tuple[float, float]:
         bal = self.client.get_asset_balance(asset=asset)
         if not bal:
             return 0.0, 0.0
         return float(bal["free"]), float(bal["locked"])
-
-    def get_asset_free(self, asset: str) -> float:
-        free, _ = self.get_asset_balance(asset)
-        return free
 
     def get_position(self, symbol: str) -> Dict[str, Any]:
         """
@@ -152,22 +134,6 @@ class SpotBroker(Broker):
             newOrderRespType="FULL",
         )
 
-    def market_buy_by_usdt_percent(
-        self,
-        symbol: str,
-        pct: float,
-        fee_buffer_pct: float = 0.002,  # keep ~0.2% USDT unused for fees/slippage
-    ) -> Dict[str, Any]:
-        usdt_free = Decimal(str(self.get_usdt_free()))
-        p = Decimal(str(pct))
-        buf = Decimal(str(fee_buffer_pct))
-
-        if p <= 0 or p > 1:
-            raise ValueError("pct must be in (0, 1]")
-
-        quote_to_spend = usdt_free * p * (Decimal("1") - buf)
-        return self.market_buy_by_quote(symbol, float(quote_to_spend))
-
     @staticmethod
     def parse_filled_buy(order: Dict[str, Any]) -> Tuple[float, float]:
         """
@@ -259,58 +225,8 @@ class SpotBroker(Broker):
             belowTimeInForce="GTC",
         )
 
-    # ---------- “one-call” convenience: buy then protect with OCO ----------
-
-    def enter_long_with_oco(
-        self,
-        symbol: str,
-        usdt_pct: float,
-        take_profit_price: float,
-        stop_price: float,
-        fee_buffer_pct: float = 0.002,
-        stop_limit_offset: float = 0.002,
-    ) -> Dict[str, Any]:
-        """
-        Buys using % of USDT, then places a SELL OCO using the filled qty.
-        Returns dict with buy_order, filled_qty, avg_price, oco_order.
-        """
-        buy = self.market_buy_by_usdt_percent(symbol, usdt_pct, fee_buffer_pct=fee_buffer_pct)
-        qty, avg_price = self.parse_filled_buy(buy)
-        if qty <= 0:
-            raise RuntimeError("Buy order did not fill (executedQty=0)")
-
-        oco = self.place_sell_oco(
-            symbol=symbol,
-            qty_base=qty,
-            take_profit_price=take_profit_price,
-            stop_price=stop_price,
-            stop_limit_offset=stop_limit_offset,
-        )
-
-        return {"buy_order": buy, "filled_qty": qty, "avg_price": avg_price, "oco_order": oco}
-
-    # ---------- order management helpers ----------
-
     def get_open_orders(self, symbol: str) -> list[Dict[str, Any]]:
         return self.client.get_open_orders(symbol=symbol)
 
-    def cancel_order(self, symbol: str, order_id: int) -> Dict[str, Any]:
-        return self.client.cancel_order(symbol=symbol, orderId=order_id)
-
-    def cancel_all_orders(self, symbol: str) -> Any:
-        """
-        Cancels open orders for symbol (includes legs of OCO once created, depending on API behavior).
-        """
-        return self.client.cancel_all_open_orders(symbol=symbol)
-
-    def cancel_oco(self, symbol: str, order_list_id: Optional[int] = None, list_client_order_id: Optional[str] = None) -> Dict[str, Any]:
-        """
-        Cancels an OCO order list. Depending on python-binance version, args may vary.
-        Provide either order_list_id or list_client_order_id.
-        """
-        kwargs = {"symbol": symbol}
-        if order_list_id is not None:
-            kwargs["orderListId"] = order_list_id
-        if list_client_order_id is not None:
-            kwargs["listClientOrderId"] = list_client_order_id
-        return self.client.v3_delete_order_list(**kwargs)
+    def cancel_oco(self, symbol: str, order_list_id: int) -> Dict[str, Any]:
+        return self.client.v3_delete_order_list(symbol=symbol, orderListId=order_list_id)

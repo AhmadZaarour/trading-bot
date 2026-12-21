@@ -31,6 +31,14 @@ per fill). These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
 
+## Download historical candles
+
+Run `python app/past_data/futures_data.py` or `python app/past_data/spot_data.py`
+to download three years of hourly XRPUSDT candles. Both accept `--symbol`,
+`--interval` and `--output`. The default files are `futures_3y.csv` and
+`spot_3y.csv` in the current directory. Run from the repository root to
+keep downloads separate from the bundled backtest files.
+
 ## Strategy comparison
 
 Run the offline comparison from the repository root with the following commands.

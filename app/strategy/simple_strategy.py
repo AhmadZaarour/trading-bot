@@ -8,9 +8,6 @@ class SimpleStrategy(Strategy):
     def __init__(self, *, corrected=False):
         self.corrected = corrected
 
-    def evaluate(self, df):
-        return self.test_evaluate(df, len(df) - 1)
-
     def test_evaluate(self, df, i):
         if i < 2:
             return {"signal": None}
@@ -28,7 +25,7 @@ class SimpleStrategy(Strategy):
         if not self.corrected:
             # Preserve the original profile for comparisons and existing users.
             older, recent = recent, older
-        args = (df, i, older, recent, curr, curr["volume_sma_20"])
+        args = (df, i, older, recent, curr)
         bullish, _, support = get_bullish_indicators(*args)
         bearish, _, resistance = get_bearish_indicators(*args)
         if not self.corrected:

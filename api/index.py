@@ -1,10 +1,8 @@
-from __future__ import annotations
-
+import json
+import sys
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
-import json
-import sys
 
 import pandas as pd
 
@@ -28,69 +26,41 @@ def load_ohlcv(dataset: str) -> pd.DataFrame:
 
 
 class handler(BaseHTTPRequestHandler):
+    def _respond(self, status, body, content_type="text/plain", filename=None):
+        self.send_response(status)
+        self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+        if filename:
+            self.send_header("Content-Disposition", f"attachment; filename={filename}")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         parsed = urlparse(self.path)
-        query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        if parsed.path in ("/health", "/api/health"):
+            return self._respond(200, b"ok")
 
-        if parsed.path in ("/api/market", "/market"):
-            try:
-                dataset = query.get("dataset", "futures")
-                df = load_ohlcv(dataset)
+        market = parsed.path in ("/api/market", "/market")
+        if not market and parsed.path not in ("/api/export", "/export"):
+            return self._respond(404, b"not found")
+
+        dataset = parse_qs(parsed.query).get("dataset", ["futures"])[0]
+        try:
+            df = load_ohlcv(dataset)
+            if market:
                 latest = df.iloc[-1]
                 payload = {
                     "dataset": dataset,
-                    "rows": int(len(df)),
-                    "latest": {
-                        "close": float(latest["close"]),
-                        "rsi": float(latest["rsi"]),
-                        "atr": float(latest["atr"]),
-                        "adx": float(latest["adx"]),
-                    },
+                    "rows": len(df),
+                    "latest": {key: float(latest[key]) for key in ("close", "rsi", "atr", "adx")},
                 }
-                data = json.dumps(payload).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-type", "application/json; charset=utf-8")
-                self.end_headers()
-                self.wfile.write(data)
-                return
-            except Exception as exc:
-                self.send_response(500)
-                self.send_header("Content-type", "application/json; charset=utf-8")
-                self.end_headers()
-                self.wfile.write(json.dumps({"error": str(exc)}).encode("utf-8"))
-                return
+                body = json.dumps(payload).encode()
+            else:
+                columns = ["open", "high", "low", "close", "volume", "ema_20", "ema_50", "rsi", "atr", "adx"]
+                body = df[columns].tail(400).round(8).to_csv(index=True).encode()
+        except Exception as exc:
+            return self._respond(500, json.dumps({"error": str(exc)}).encode(), "application/json")
 
-        if parsed.path in ("/api/export", "/export"):
-            try:
-                dataset = query.get("dataset", "futures")
-                df = load_ohlcv(dataset)
-                export = (
-                    df[["open", "high", "low", "close", "volume", "ema_20", "ema_50", "rsi", "atr", "adx"]]
-                    .tail(400)
-                    .round(8)
-                )
-                csv_data = export.to_csv(index=True).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-type", "text/csv; charset=utf-8")
-                self.send_header("Content-Disposition", f"attachment; filename={dataset}_useful_data.csv")
-                self.end_headers()
-                self.wfile.write(csv_data)
-                return
-            except Exception as exc:
-                self.send_response(500)
-                self.send_header("Content-type", "application/json; charset=utf-8")
-                self.end_headers()
-                self.wfile.write(json.dumps({"error": str(exc)}).encode("utf-8"))
-                return
-
-        if parsed.path in ("/health", "/api/health"):
-            self.send_response(200)
-            self.send_header("Content-type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(b"ok")
-            return
-
-        self.send_response(404)
-        self.send_header("Content-type", "text/plain; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(b"not found")
+        if market:
+            return self._respond(200, body, "application/json")
+        name = "futures" if dataset == "futures" else "spot"
+        return self._respond(200, body, "text/csv", f"{name}_useful_data.csv")

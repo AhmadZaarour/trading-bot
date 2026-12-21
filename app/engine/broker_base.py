@@ -10,6 +10,12 @@ class Broker:
     def get_position(self, symbol: str) -> Dict[str, Any]:
         raise NotImplementedError
 
+    def check_entry(self, symbol: str) -> None:
+        raise NotImplementedError
+
+    def exits_active(self, symbol: str) -> bool:
+        raise NotImplementedError
+
     def market_order(self, symbol: str, side: str, qty: float) -> Dict[str, Any]:
         raise NotImplementedError
 

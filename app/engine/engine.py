@@ -1,12 +1,22 @@
+import logging
+import math
+import threading
 import time
-from typing import Optional
+
 import pandas as pd
-from datetime import datetime, timezone
+from requests.exceptions import RequestException
+
 from indicators.features import add_indicators
-import yaml
+
+
+log = logging.getLogger(__name__)
+
 
 class Engine:
-    def __init__(self, data, broker, risk, strategy, symbol, interval, lookback, max_leverage, risk_per_trade, max_bars_per_trade, pol_seconds):
+    """Single-symbol futures worker. Only the run thread changes exchange state."""
+
+    def __init__(self, data, broker, risk, strategy, symbol, interval, lookback,
+                 max_leverage, risk_per_trade, max_bars_per_trade, pol_seconds):
         self.data = data
         self.broker = broker
         self.risk = risk
@@ -18,105 +28,127 @@ class Engine:
         self.risk_per_trade = risk_per_trade
         self.max_bars_per_trade = max_bars_per_trade
         self.poll_seconds = pol_seconds
-        self.last_seen_close: Optional[pd.Timestamp] = None
-        self.open_trade: Optional[dict] = None
+        self.last_seen_close = None
+        self.open_trade = None
+        self.stop_event = threading.Event()
+        self._closing = False
 
     def run(self):
-        print("Starting engine...")
-        while True:
-            try:
-                df = self.data.latest_df(self.symbol, self.interval, self.lookback)
-                if df.empty:
-                    time.sleep(self.poll_seconds)
-                    continue
-                df = add_indicators(df)
-                print(f"Data loaded: {len(df)} rows.")
+        log.info("%s: starting futures engine", self.symbol)
+        try:
+            while not self.stop_event.is_set():
+                self._poll()
+                self.stop_event.wait(self.poll_seconds)
+        finally:
+            self.stop_event.set()
+            if self.open_trade is not None and not self._closing:
+                self._close()
+            log.info("%s: futures engine stopped", self.symbol)
 
-                latest_close_time = df.index[-1]
-                if self.last_seen_close is not None and latest_close_time == self.last_seen_close:
-                    time.sleep(self.poll_seconds)
-                    continue
-
-                self.last_seen_close = latest_close_time
-
-                current_position = self.broker.get_position(self.symbol)
-
-                # handling open trade
-                if self.open_trade:
-                    print("Monitoring open trade...")
-                    self.open_trade["bars_open"] += 1
-                    if abs(current_position["amt"]) < 1e-12:
-                        try:
-                            self.broker.close_all_positions(self.symbol)
-                            print("Trade closed SL/TP hit.")
-                        except Exception as e:
-                            print("Error closing positions:", e)
-                        self.open_trade = None
-                    elif self.open_trade["bars_open"] >= self.max_bars_per_trade:
-                        print("Max bars open reached.")
-                        try:
-                            self.broker.close_all_positions(self.symbol)
-                        except Exception as e:
-                            print("Error closing positions:", e)
-                        self.open_trade = None
-
-                # if no open trade, evaluate strategy
-                if abs(current_position["amt"]) < 1e-12 and not self.open_trade:
-
-                    trade = self.strategy.evaluate(df)
-                    if trade["signal"] in ["long", "short"]:
-
-                        balance = self.broker.get_balance()
-                        self.risk.ensure_leverage(self.symbol, self.max_leverage)
-                        sl = self.broker.round_tick(trade["sl"], self.broker.get_filters(self.symbol)["tickSize"])
-                        tp = self.broker.round_tick(trade["tp"], self.broker.get_filters(self.symbol)["tickSize"])
-                        entry_price = trade["entry"]
-                        qty = self.risk.safe_position_size(entry_price, sl, balance, self.broker.get_filters(self.symbol), self.max_leverage, self.risk_per_trade)
-
-                        print(f"Balance(avail)={balance}, entry={entry_price}, sl={sl}, "
-                        f"sl_dist={abs(entry_price-sl)}, calc_qty={qty}, "
-                        f"notional≈{qty*entry_price if qty else 0}")
-
-                        if qty <= 0:
-                            print("Skipped trade: qty too small or margin-capped.")
-                            time.sleep(self.poll_seconds)
-                            continue
-
-                        if abs(current_position["amt"]) < 1e-12:
-
-                            side = "BUY" if trade["signal"] == "long" else "SELL"
-                            qty = self.broker.round_step(qty, self.broker.get_filters(self.symbol)["stepSize"])
-                            order = self.risk.try_market_order_with_backoff(self.symbol, side, qty)
-
-                            if order:
-                                self.broker.place_exit_orders(self.symbol, side, qty, sl, tp)
-                                print("SL/TP orders placed.")
-
-                                self.open_trade = {
-                                    "symbol": self.symbol,
-                                    "side": side,
-                                    "qty": qty,
-                                    "entry": entry_price,
-                                    "bars_open": 0,
-                                    "sl": sl,
-                                    "tp": tp,
-                                    "entry_time": datetime.now(timezone.utc)
-                                }
-
-                                print(f"Opened {side} trade: {self.open_trade}")
-                                print("Waiting for next candle...")
-
-            except Exception as e:
-                print("Engine error:", e)
-                time.sleep(self.poll_seconds)
-                
     def stop(self):
-        print("stopping engine...")
-        current_position = self.broker.get_position(self.symbol)
-        if abs(current_position["amt"]) >= 1e-12:
+        """Request shutdown. The worker handles any in-flight entry before exiting."""
+        self.stop_event.set()
+
+    def _close(self):
+        self._closing = True
+        # Each retry reads the remaining exposure and can only reduce it.
+        for attempt in range(3):
             try:
                 self.broker.close_all_positions(self.symbol)
-            except Exception as e:
-                print("Error closing positions:", e)
+            except Exception:
+                if attempt == 2:
+                    log.critical("%s: shutdown unconfirmed. Check position and orders manually.",
+                                 self.symbol, exc_info=True)
+                    raise
+                log.warning("%s: retrying close", self.symbol, exc_info=True)
+                time.sleep(1)
+            else:
+                log.info("%s: position flat and exit cleanup complete", self.symbol)
+                self.open_trade = None
+                self._closing = False
+                return
+
+    def _poll(self):
+        # Reconcile on every poll, even when no new candle has closed.
+        if self.open_trade is not None:
+            amount = self.broker.get_position(self.symbol)["amt"]
+            if not amount:
+                self._close()
+                return
+            if not self.broker.exits_active(self.symbol):
+                raise RuntimeError(f"{self.symbol}: incomplete protection")
+
+        # Capture the cutoff before fetching so a boundary crossed during the
+        # request cannot turn an unfinished snapshot into a completed candle.
+        cutoff_ms = time.time_ns() // 1_000_000
+        try:
+            df = self.data.latest_df(self.symbol, self.interval, self.lookback + 1)
+        except (ConnectionError, TimeoutError, RequestException):
+            log.warning("%s: candle request failed, retrying next poll", self.symbol, exc_info=True)
+            return
+        if df.empty or self.stop_event.is_set():
+            return
+        df = df.loc[pd.to_numeric(df["close_time"]) < cutoff_ms].tail(self.lookback)
+        if df.empty:
+            return
+        latest = df.index[-1]
+        if self.last_seen_close is not None and latest <= self.last_seen_close:
+            return
+        self.last_seen_close = latest
+
+        if self.open_trade is not None:
+            self.open_trade["bars_open"] += 1
+            if self.open_trade["bars_open"] >= self.max_bars_per_trade:
+                self._close()
+            return
+
+        if len(df) < self.lookback:
+            return
+        features = add_indicators(df)
+        if features.empty:
+            return
+        trade = self.strategy.evaluate(features)
+        if trade and trade.get("signal") in ("long", "short"):
+            self._enter(trade)
+
+    def _enter(self, trade):
+        symbol = self.symbol
+        side = "BUY" if trade["signal"] == "long" else "SELL"
+        filters = self.broker.get_filters(symbol)
+        sl = self.broker.round_tick(trade["sl"], filters["tickSize"])
+        tp = self.broker.round_tick(trade["tp"], filters["tickSize"])
+        entry = float(trade["entry"])
+
+        def valid_levels(price):
+            if not all(math.isfinite(x) and x > 0 for x in (sl, price, tp)):
+                return False
+            return sl < price < tp if side == "BUY" else tp < price < sl
+
+        if not valid_levels(entry) or self.stop_event.is_set():
+            return
+        self.broker.check_entry(symbol)
+        self.risk.ensure_leverage(symbol, self.max_leverage)
+        qty = self.risk.safe_position_size(
+            entry, sl, self.broker.get_balance(), filters, self.max_leverage, self.risk_per_trade
+        )
+        if qty <= 0 or self.stop_event.is_set():
+            return
+
+        # Record ownership before submitting. A lost response can still mean a fill.
+        # Any failure from here unwinds run() and attempts to flatten immediately.
+        self.open_trade = {"symbol": symbol, "side": side, "bars_open": 0, "sl": sl, "tp": tp}
+        order = self.risk.try_market_order_with_backoff(
+            symbol, side, qty, filters=filters, stop_event=self.stop_event
+        )
+        if order is None:
             self.open_trade = None
-        print("Engine stopped")
+            return
+        if order["status"] != "FILLED":
+            raise RuntimeError(f"{symbol}: entry fill unconfirmed")
+        filled = float(order["executedQty"])
+        price = float(order["avgPrice"])
+        if not math.isfinite(filled) or filled <= 0 or not valid_levels(price):
+            raise RuntimeError(f"{symbol}: invalid fill or exit levels")
+        self.open_trade.update(qty=filled, entry=price)
+        self.broker.place_exit_orders(symbol, side, filled, sl, tp)
+        log.info("%s: protected %s position of %s at %s", symbol, side, filled, price)

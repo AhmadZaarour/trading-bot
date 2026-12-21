@@ -12,3 +12,12 @@ strategy:
   params:
     ATR_MULT_SL: 1.0
     ATR_MULT_TP: 2.0
+
+# Offline simulation assumptions for the bundled XRPUSDT candles.
+BACKTEST:
+  TAKER_FEE: 0.0004
+  SLIPPAGE_BPS: 5
+  STEP_SIZE: 0.1
+  MIN_QTY: 0.1
+  MIN_NOTIONAL: 5
+  TICK_SIZE: 0.0001

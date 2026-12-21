@@ -1,158 +1,142 @@
+import math
+
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 import yaml
 
+from backtest.offline import floor_step
 from indicators.features import add_indicators
 
 
 class Backtester:
+    """Single-position, next-open simulation shared by futures and spot."""
+
+    market = "Futures"
+    sides = ("long", "short")
+
     def __init__(self, risk, broker, strategy, data, config, initial_balance=1000):
         self.risk = risk
         self.broker = broker
         self.strategy = strategy
         self.data = data
-
         self.initial_balance = float(initial_balance)
-        self.balance = float(initial_balance)
-
-        self.leverage = config["RISK"]["MAX_LEVERAGE"]
+        self.leverage = config["RISK"].get("MAX_LEVERAGE", 1)
         self.risk_per_trade = config["RISK"]["RISK_PER_TRADE"]
         self.max_bars = config["RISK"]["MAX_BARS_PER_TRADE"]
-
         self.symbol = config["SYMBOL"]
         self.interval = config["INTERVAL"]
-        self.limit = 1000
         self.lookback = config["LOOKBACK"]
+        settings = config.get("BACKTEST", {})
+        self.limit = settings.get("LIMIT")
+        self.slippage_bps = float(settings.get("SLIPPAGE_BPS", 5))
+        self.taker_fee = float(settings.get("TAKER_FEE", 0.0004))
+        self.slippage_pct = self.slippage_bps / 10000
+        if self.initial_balance <= 0 or self.max_bars < 1 or self.lookback < 0:
+            raise ValueError("Invalid balance, holding period or lookback")
+        if not 0 <= self.taker_fee < 1 or not 0 <= self.slippage_pct < 1:
+            raise ValueError("Invalid fee or slippage")
+        self._reset()
 
-        self.equity_curve = []
+    def _reset(self):
+        self.balance = self.initial_balance
+        self.equity_curve = [self.balance]
         self.trades = []
 
-        #backtest_cfg = config.get("BACKTEST", {})
-        #self.taker_fee = float(backtest_cfg.get("TAKER_FEE", 0.0004))
-        #self.slippage_bps = float(backtest_cfg.get("SLIPPAGE_BPS", 5))
-        self.slippage_bps = 5
-        self.taker_fee = 0.0004
-        self.slippage_pct = self.slippage_bps / 10000.0
-
-    # ------------------------- Core Simulation -------------------------
-
     def simulate(self):
-        open_trade = None
-        pending_signal = None
-
-        #df = pd.read_csv("past_data/futures_3y.csv")
+        self._reset()
         df = self.data.latest_df(symbol=self.symbol, interval=self.interval, limit=self.limit)
         if df.empty:
-            print("No data for backtest.")
             return self.trades, self.equity_curve
-
         df = add_indicators(df)
-        print(f"Data loaded: {len(df)} rows.")
-
-        # Start equity curve at initial balance
-        self.equity_curve = [self.balance]
-
-        i = int(self.lookback)
-        if i < 0:
-            i = 0
-
-        while i < len(df):
+        if len(df) <= self.lookback:
+            return self.trades, self.equity_curve
+        print(f"{self.market} {self.symbol} {self.interval}: "
+              f"{df.index[self.lookback]} to {df.index[-1]} ({len(df) - self.lookback} bars)")
+        filters = self.broker.get_filters(self.symbol)
+        trade = pending = None
+        for i in range(self.lookback, len(df)):
             row = df.iloc[i]
+            if pending is not None:
+                trade = self._open_trade(pending, row, i, filters)
+                pending = None
 
-            # 1) Execute pending signal at THIS bar open (next-bar execution)
-            if pending_signal is not None:
-                entry_price = float(row["open"])
-                side = pending_signal["side"]
-                sl = float(pending_signal["sl"])
-                tp = float(pending_signal["tp"])
+            # Protection is active immediately after filling at the open.
+            if trade is not None:
+                trade["bars_open"] += 1
+                exit_price, reason = self._resolve_exit(trade, row, i == len(df) - 1)
+                if exit_price is not None:
+                    trade["exit_reason"] = reason
+                    self._close_trade(trade, exit_price, df, i)
+                    trade = None
 
-                # Validate levels using the actual entry (open) price
-                if self._valid_trade_levels(side, entry_price, sl, tp):
-                    qty = self.risk.safe_position_size(
-                        entry_price=entry_price,
-                        sl=sl,
-                        balance=self.balance,
-                        filters=self.broker.get_filters(self.symbol),
-                        leverage=self.leverage,
-                        risk_per_trade=self.risk_per_trade,
-                    )
-
-                    if qty > 0:
-                        exec_entry = self._apply_slippage(entry_price, side=side, is_entry=True)
-                        entry_fee = self._calc_fee(exec_entry, qty)
-                        self.balance -= entry_fee
-
-                        open_trade = {
-                            "side": side,
-                            "entry": exec_entry,
-                            "sl": sl,
-                            "tp": tp,
-                            "bars_open": 0,
-                            "qty": float(qty),
-                            "entry_i": i,
-                            "entry_fee": float(entry_fee),
-                            "entry_time": df.index[i],
-                            "risk_per_unit": abs(exec_entry - sl),  # store initial risk per unit for R-multiple
-                        }
-
-                pending_signal = None
-
-            # 2) Manage open trade (conservative candle logic)
-            if open_trade is not None:
-                # Skip management on entry bar (best practice)
-                if i > open_trade["entry_i"]:
-                    open_trade["bars_open"] += 1
-
-                    # First resolve exit with CURRENT SL/TP (conservative: don't assume intrabar stop-move)
-                    exit_price = self._resolve_exit_price(open_trade, row)
-
-                    if exit_price is not None:
-                        self._close_trade(open_trade, exit_price, df, i)
-                        open_trade = None
-                    else:
-                        continue
-
-            # 3) If flat and no pending signal, evaluate signal at bar close -> schedule for next bar
-            if open_trade is None and pending_signal is None:
-                signal = self.strategy.test_evaluate(df, i)
-                if signal and signal.get("signal") in ("long", "short"):
-                    entry = signal.get("entry")
-                    sl = signal.get("sl")
-                    tp = signal.get("tp")
-
-                    if entry is not None and sl is not None and tp is not None:
-                        entry = float(entry)
-                        sl = float(sl)
-                        tp = float(tp)
-
-                        # Validate using the strategy's entry estimate (close) to reduce junk,
-                        # actual execution will be validated again at next bar open.
-                        if self._valid_trade_levels(signal["signal"], entry, sl, tp):
-                            if i + 1 < len(df):
-                                pending_signal = {"side": signal["signal"], "sl": sl, "tp": tp}
-
-            # 4) Mark-to-market equity each bar (best practice)
-            close_price = float(row["close"])
             equity = self.balance
-            if open_trade is not None:
-                if open_trade["side"] == "long":
-                    equity += (close_price - open_trade["entry"]) * open_trade["qty"]
-                else:
-                    equity += (open_trade["entry"] - close_price) * open_trade["qty"]
-
+            if trade is not None:
+                direction = 1 if trade["side"] == "long" else -1
+                equity += direction * (float(row["close"]) - trade["entry"]) * trade["qty"]
+            elif self.balance > 0 and i + 1 < len(df):
+                # Restrict the strategy to information available at this close.
+                signal = self.strategy.test_evaluate(df.iloc[:i + 1], i)
+                if signal and signal.get("signal") in self.sides:
+                    pending = signal
             self.equity_curve.append(equity)
-            i += 1
-
-        # 5) Force close any still-open trade at end of dataset (realize PnL)
-        if open_trade is not None:
-            last_i = len(df) - 1
-            last_row = df.iloc[last_i]
-            self._close_trade(open_trade, float(last_row["close"]), df, last_i)
-            open_trade = None
-            self.equity_curve.append(self.balance)
 
         return self.trades, self.equity_curve
+
+    def _open_trade(self, signal, row, i, filters):
+        if any(signal.get(k) is None for k in ("entry", "sl", "tp")):
+            return None
+        side = signal["signal"]
+        sl, tp = float(signal["sl"]), float(signal["tp"])
+        quote = float(row["open"])
+        entry = self._apply_slippage(quote, side, is_entry=True)
+        if not all(math.isfinite(x) and x > 0 for x in (sl, tp, entry, quote)):
+            return None
+        if filters.get("tickSize"):
+            sl = floor_step(sl, filters["tickSize"])
+            tp = floor_step(tp, filters["tickSize"])
+        if min(sl, tp) <= 0 or not all(
+            self._valid_trade_levels(side, price, sl, tp)
+            for price in (float(signal["entry"]), quote, entry)
+        ):
+            return None
+
+        qty = self._size_position(entry, sl, filters)
+        if qty <= 0 or qty * entry < (filters.get("minNotional") or 0):
+            return None
+        fee = self._calc_fee(entry, qty)
+        self.balance -= fee
+        return {
+            "side": side, "entry": entry, "sl": sl, "tp": tp, "bars_open": 0,
+            "qty": qty, "entry_i": i, "entry_fee": fee, "entry_time": row.name,
+            "risk_per_unit": abs(entry - sl),
+        }
+
+    def _size_position(self, entry, sl, filters):
+        return self.risk.safe_position_size(
+            entry, sl, self.balance, filters, self.leverage, self.risk_per_trade,
+            taker_fee=self.taker_fee, slippage_pct=self.slippage_pct,
+        )
+
+    def _resolve_exit(self, trade, row, last):
+        # The open is known before either extreme. For an ambiguous intrabar
+        # path, assume the stop was hit first. Time exits execute at the close.
+        long = trade["side"] == "long"
+        sl, tp = trade["sl"], trade["tp"]
+        opening = float(row["open"])
+        if (long and opening <= sl) or (not long and opening >= sl):
+            return opening, "stop"
+        if (long and opening >= tp) or (not long and opening <= tp):
+            return opening, "target"
+        if (long and row["low"] <= sl) or (not long and row["high"] >= sl):
+            return sl, "stop"
+        if (long and row["high"] >= tp) or (not long and row["low"] <= tp):
+            return tp, "target"
+        if trade["bars_open"] >= self.max_bars:
+            return float(row["close"]), "timeout"
+        if last:
+            return float(row["close"]), "end_of_data"
+        return None, None
 
     # ------------------------- Reporting -------------------------
 
@@ -180,10 +164,13 @@ class Backtester:
         peaks = np.maximum.accumulate(eq)
         drawdowns = peaks - eq
         max_dd = float(drawdowns.max()) if len(drawdowns) > 0 else 0.0
-        max_dd_pct = (max_dd / float(peaks.max())) * 100 if float(peaks.max()) > 0 else 0.0
+        max_dd_pct = float((drawdowns / peaks).max()) * 100
 
-        returns = np.diff(eq) / eq[:-1] if len(eq) > 1 else np.array([])
-        sharpe = (np.mean(returns) / np.std(returns) * np.sqrt(len(returns))) if np.std(returns) > 0 else 0.0
+        returns = np.diff(eq) / eq[:-1] if np.all(eq[:-1] > 0) else np.array([])
+        sharpe = None
+        if len(returns) > 1 and returns.std(ddof=1) > 0:
+            periods = pd.Timedelta(days=365) / pd.Timedelta(self.interval)
+            sharpe = returns.mean() / returns.std(ddof=1) * np.sqrt(periods)
 
         # R-multiples using INITIAL risk (not moved SL)
         r_mults = []
@@ -195,7 +182,7 @@ class Backtester:
 
         avg_r = float(np.mean(r_mults)) if r_mults else 0.0
 
-        print("\n=== Backtest Report ===")
+        print(f"\n=== {self.market} Backtest Report ===")
         print(f"Total trades: {total}")
         print(f"Wins: {wins} | Losses: {losses} | Breakevens: {breakevens}")
         print(f"Win rate: {win_rate:.2f}%")
@@ -203,8 +190,9 @@ class Backtester:
         print(f"Final balance:   ${final_balance:,.2f}")
         print(f"Total profit:    ${total_profit:,.2f}")
         print(f"ROI: {roi:.2f}%")
-        print(f"Max Drawdown: ${max_dd:,.2f} ({max_dd_pct:.2f}%)")
-        print(f"Sharpe Ratio: {sharpe:.2f}")
+        print(f"Max drawdown (USDT): {max_dd:,.2f}")
+        print(f"Max drawdown (% of peak): {max_dd_pct:.2f}%")
+        print(f"Annualized Sharpe: {sharpe:.2f}" if sharpe is not None else "Annualized Sharpe: N/A")
         print(f"Average R-multiple: {avg_r:.2f}")
 
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
@@ -223,7 +211,9 @@ class Backtester:
         ax2.grid(True, linestyle="--", alpha=0.5)
 
         plt.tight_layout()
-        plt.show()
+        if plt.get_backend().lower() != "agg":
+            plt.show()
+        plt.close(fig)
 
         return df
 
@@ -258,34 +248,6 @@ class Backtester:
         if side == "long":
             return sl < entry < tp
         return tp < entry < sl
-
-    def _resolve_exit_price(self, trade, row):
-        # Time-based exit
-        if trade["bars_open"] >= self.max_bars:
-            return float(row["close"])
-
-        low = float(row["low"])
-        high = float(row["high"])
-        sl = float(trade["sl"])
-        tp = float(trade["tp"])
-
-        # Conservative handling if both hit: assume SL first
-        if trade["side"] == "long":
-            if low <= sl and high >= tp:
-                return sl
-            if low <= sl:
-                return sl
-            if high >= tp:
-                return tp
-        else:
-            if high >= sl and low <= tp:
-                return sl
-            if high >= sl:
-                return sl
-            if low <= tp:
-                return tp
-
-        return None
 
     def _apply_slippage(self, price: float, side: str, is_entry: bool) -> float:
         """

@@ -138,11 +138,3 @@ python -m unittest discover -s tests -v
 
 The tests use historical candles and simulated exchange responses. They require
 no credentials and submit no exchange orders.
-
-## Historical data API
-
-- `GET /health` returns `ok`.
-- `GET /api/market?dataset=futures` returns the latest price and indicators as JSON.
-- `GET /api/export?dataset=spot` downloads the last 400 rows as CSV.
-
-Both data endpoints accept `spot` or `futures` and default to `futures`. They use the bundled CSV files and work without Binance credentials.

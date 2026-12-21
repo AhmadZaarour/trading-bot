@@ -24,7 +24,7 @@ class Engine:
         self.strategy = strategy
         self.symbol = symbol
         self.interval = interval
-        self.lookback = lookback
+        self.lookback = max(lookback, getattr(type(strategy), "min_raw_candles", 0))
         self.max_leverage = max_leverage
         self.risk_per_trade = risk_per_trade
         self.max_bars_per_trade = max_bars_per_trade

@@ -251,10 +251,12 @@ class SpotBroker(Broker):
             symbol=symbol,
             side="SELL",
             quantity=self._format_decimal(qty),
-            price=self._format_decimal(tp),
-            stopPrice=self._format_decimal(sp),
-            stopLimitPrice=self._format_decimal(slp),
-            stopLimitTimeInForce="GTC",
+            aboveType="LIMIT_MAKER",
+            abovePrice=self._format_decimal(tp),
+            belowType="STOP_LOSS_LIMIT",
+            belowStopPrice=self._format_decimal(sp),
+            belowPrice=self._format_decimal(slp),
+            belowTimeInForce="GTC",
         )
 
     # ---------- “one-call” convenience: buy then protect with OCO ----------
@@ -299,7 +301,7 @@ class SpotBroker(Broker):
         """
         Cancels open orders for symbol (includes legs of OCO once created, depending on API behavior).
         """
-        return self.client.cancel_open_orders(symbol=symbol)
+        return self.client.cancel_all_open_orders(symbol=symbol)
 
     def cancel_oco(self, symbol: str, order_list_id: Optional[int] = None, list_client_order_id: Optional[str] = None) -> Dict[str, Any]:
         """
@@ -311,4 +313,4 @@ class SpotBroker(Broker):
             kwargs["orderListId"] = order_list_id
         if list_client_order_id is not None:
             kwargs["listClientOrderId"] = list_client_order_id
-        return self.client.cancel_oco_order(**kwargs)
+        return self.client.v3_delete_order_list(**kwargs)

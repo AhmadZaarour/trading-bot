@@ -9,8 +9,8 @@ testnet brokers. Options 2 and 4 run offline without API keys.
 
 ## Offline backtests
 
-- Option 2 runs `SimpleStrategy` on futures, with long and short positions.
-- Option 4 runs `AdaptiveSpotStrategy` on spot, with cash-funded longs only.
+- Option 2 defaults to `SimpleStrategy` on futures, with long and short positions.
+- Option 4 defaults to `AdaptiveSpotStrategy` on spot, with cash-funded longs only.
 
 Both start with 1,000 USDT and read the hourly XRPUSDT files in `app/past_data`.
 The last downloaded candle is excluded because it may have been unfinished.
@@ -30,6 +30,44 @@ minimum order sizes, taker fees (0.04% per fill) and slippage (5 basis points
 per fill). These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
+
+## Strategy comparison
+
+Run the offline comparison from the repository root with the following commands.
+
+```bash
+cd app
+python -m backtest.optimize --workers 2 --output ../STRATEGY_RESULTS.md
+```
+
+[View the saved results](STRATEGY_RESULTS.md). Training and validation rank
+the profiles before the final period is run. The comparison uses the bundled
+data, starts each period flat, and keeps earlier bars for indicator warmup.
+Only the original baseline and the selected profile are evaluated on the
+holdout, including a repeat at double costs. This command never edits the
+trading configuration. Every candidate lost money in the training period,
+and both selected candidates lost money on the holdout at double costs.
+
+Set `strategy.futures` and `strategy.spot` in `app/config/default.yaml` to
+select profiles for both testnet and normal backtests.
+
+| Market | Profile | Behavior |
+|---|---|---|
+| Futures | `simple` (default) | Original candle and support/resistance ordering for reproducibility |
+| Futures | `simple_corrected` | Passes older and newer candles chronologically and maps support and resistance to their intended inputs |
+| Futures | `adaptive_60`, `adaptive_70`, `adaptive_80` | Adaptive futures strategy with minimum scores 0.60, 0.70 or 0.80 |
+| Spot | `volume_10`, `volume_12` (default), `volume_15`, `volume_18` | Adaptive spot strategy requiring 1.0, 1.2, 1.5 or 1.8 times the 20-bar mean volume |
+
+## Spot testnet
+
+Option 3 uses public spot candles and a Binance spot testnet broker
+(`API_SPOT` and `API_SPOT_SECRET`). Adaptive strategies request at least
+405 closed candles so that 206 remain after EMA warmup. Spot trading uses
+one symbol and a separate cash balance. Use a dedicated account and symbol.
+The worker skips existing holdings and open orders, limits purchases to
+99.8% of available USDT, and places a paired take-profit and stop-limit sell
+order (OCO). If protection is uncertain the worker stops. Inspect balances
+and orders before restarting. A stop-limit order can remain unfilled.
 
 ## Futures testnet workers
 

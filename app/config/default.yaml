@@ -11,11 +11,10 @@ RISK:
   MAX_MARGIN_FRACTION: 0.50
   MAX_LEVERAGE: 5
   MAX_BARS_PER_TRADE: 20
+# Explicit profile selection. The offline comparison never changes these.
 strategy:
-  name: FibBounce
-  params:
-    ATR_MULT_SL: 1.0
-    ATR_MULT_TP: 2.0
+  futures: simple
+  spot: volume_12
 
 # Offline simulation assumptions for the bundled XRPUSDT candles.
 BACKTEST:

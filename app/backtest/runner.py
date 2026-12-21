@@ -49,19 +49,27 @@ class Backtester:
         self.equity_curve = [self.balance]
         self.trades = []
 
-    def simulate(self):
+    def simulate(self, *, start=None, end=None, verbose=True):
         self._reset()
         df = self.data.latest_df(symbol=self.symbol, interval=self.interval, limit=self.limit)
+        # Use earlier candles for indicator warmup only. New periods start
+        # flat with fresh capital and never see candles at or beyond end.
+        if end is not None:
+            df = df.loc[df.index < pd.Timestamp(end)]
         if df.empty:
             return self.trades, self.equity_curve
         df = add_indicators(df)
-        if len(df) <= self.lookback:
+        first = self.lookback
+        if start is not None:
+            first = max(first, df.index.searchsorted(pd.Timestamp(start)))
+        if len(df) <= first:
             return self.trades, self.equity_curve
-        print(f"{self.market} {self.symbol} {self.interval}: "
-              f"{df.index[self.lookback]} to {df.index[-1]} ({len(df) - self.lookback} bars)")
+        if verbose:
+            print(f"{self.market} {self.symbol} {self.interval}: "
+                  f"{df.index[first]} to {df.index[-1]} ({len(df) - first} bars)")
         filters = self.broker.get_filters(self.symbol)
         trade = pending = None
-        for i in range(self.lookback, len(df)):
+        for i in range(first, len(df)):
             row = df.iloc[i]
             if pending is not None:
                 trade = self._open_trade(pending, row, i, filters)

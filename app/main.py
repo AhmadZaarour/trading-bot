@@ -12,8 +12,7 @@ from engine.engine_threader import EngineThreader, configured_symbols
 from engine.risk import RiskManager
 from engine.spot_broker import SpotBroker
 from engine.spot_engine import SpotEngine
-from strategy.adaptive_strategy import AdaptiveSpotStrategy
-from strategy.simple_strategy import SimpleStrategy
+from strategy.profiles import strategy_factory
 
 
 def main():
@@ -25,7 +24,7 @@ def main():
         choice = input("Invalid choice. Please enter 1, 2, 3, or 4: ")
 
     if choice == "1":
-        supervisor = EngineThreader(config, SimpleStrategy)
+        supervisor = EngineThreader(config, strategy_factory(config, "futures"))
 
         # Request a cooperative stop even if interrupted during an exchange call.
         def request_stop(signum, frame):
@@ -41,7 +40,7 @@ def main():
 
     # Spot and historical simulations still operate on a single symbol.
     config["SYMBOL"] = configured_symbols(config["SYMBOL"])[0]
-    strategy = SimpleStrategy() if choice == "2" else AdaptiveSpotStrategy()
+    strategy = strategy_factory(config, "futures" if choice == "2" else "spot")()
     if choice in ("2", "4"):
         broker = SimulationBroker(config)
         if choice == "2":

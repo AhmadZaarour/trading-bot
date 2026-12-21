@@ -4,6 +4,8 @@ from decimal import Decimal
 from typing import Optional
 
 import pandas as pd
+from binance.exceptions import BinanceAPIException
+from requests.exceptions import RequestException
 
 from indicators.features import add_indicators
 
@@ -26,7 +28,7 @@ class SpotEngine:
         self.strategy = strategy
         self.symbol = symbol
         self.interval = interval
-        self.lookback = lookback
+        self.lookback = max(lookback, getattr(type(strategy), "min_raw_candles", 0))
         self.risk_per_trade = risk_per_trade
         self.max_bars_per_trade = max_bars_per_trade
         self.poll_seconds = poll_seconds
@@ -36,81 +38,81 @@ class SpotEngine:
     def run(self) -> None:
         print("Starting spot engine...")
         while True:
-            try:
-                df = self.data.latest_df(self.symbol, self.interval, self.lookback)
-                if df.empty:
-                    time.sleep(self.poll_seconds)
-                    continue
+            self._poll()
+            time.sleep(self.poll_seconds)
 
-                df = add_indicators(df)
-                latest_close_time = df.index[-1]
-                if self.last_seen_close is not None and latest_close_time == self.last_seen_close:
-                    time.sleep(self.poll_seconds)
-                    continue
+    def _poll(self):
+        cutoff = time.time_ns() // 1_000_000
+        try:
+            df = self.data.latest_df(self.symbol, self.interval, self.lookback + 1)
+        except (TimeoutError, ConnectionError, RequestException) as exc:
+            print(f"{self.symbol}: candle request failed, retrying next poll: {exc}")
+            return
+        if df.empty:
+            return
+        closed = df.loc[pd.to_numeric(df["close_time"]) < cutoff].tail(self.lookback)
+        if len(closed) < self.lookback:
+            return
+        latest = closed.index[-1]
+        if self.last_seen_close is not None and latest <= self.last_seen_close:
+            return
+        self.last_seen_close = latest
 
-                self.last_seen_close = latest_close_time
+        position = self.broker.get_position(self.symbol)
+        filters = self.broker.get_filters(self.symbol)
+        holding = Decimal(str(position["amt"])) >= filters["minQty"]
+        if self.open_trade:
+            self.open_trade["bars_open"] += 1
+            if not holding:
+                self.open_trade = None
+            elif self.open_trade["bars_open"] >= self.max_bars_per_trade:
+                self._force_exit()
+            return
+        if holding:
+            return
 
-                current_position = self.broker.get_position(self.symbol)
+        trade = self.strategy.evaluate(add_indicators(closed))
+        if trade.get("signal") != "long":
+            return
+        entry, sl, tp = (Decimal(str(trade[k])) for k in ("entry", "sl", "tp"))
+        if not 0 < sl < entry < tp:
+            return
+        qty, quote = self._size_position(entry, sl)
+        if qty <= 0 or quote <= 0 or self.broker.get_open_orders(self.symbol):
+            return
 
-                if self.open_trade:
-                    self.open_trade["bars_open"] += 1
-                    if abs(current_position["amt"]) < 1e-12:
-                        print("Spot trade closed via TP/SL.")
-                        self.open_trade = None
-                    elif self.open_trade["bars_open"] >= self.max_bars_per_trade:
-                        print("Max bars open reached, exiting spot trade.")
-                        self._force_exit()
-
-                if abs(current_position["amt"]) < 1e-12 and not self.open_trade:
-                    trade = self.strategy.evaluate(df)
-                    if trade.get("signal") != "long":
-                        continue
-
-                    entry = Decimal(str(trade["entry"]))
-                    sl = Decimal(str(trade["sl"]))
-                    tp = Decimal(str(trade["tp"]))
-                    stop_limit = Decimal(str(trade.get["stop_limit"]))
-
-                    if sl >= entry or tp <= entry:
-                        print("Skipped trade: invalid TP/SL levels for spot long.")
-                        continue
-
-                    qty, quote = self._size_position(entry, sl)
-                    if qty <= 0 or quote <= 0:
-                        print("Skipped trade: qty too small or below exchange minimums.")
-                        continue
-
-                    buy = self.broker.market_buy_by_quote(self.symbol, float(quote))
-                    filled_qty, avg_price = self.broker.parse_filled_buy(buy)
-                    if filled_qty <= 0:
-                        print("Buy did not fill, skipping.")
-                        continue
-
-                    oco = self.broker.place_sell_oco(
-                        symbol=self.symbol,
-                        qty_base=filled_qty,
-                        take_profit_price=float(tp),
-                        stop_price=float(sl),
-                        stop_limit=float(stop_limit),
-                    )
-
-                    self.open_trade = {
-                        "symbol": self.symbol,
-                        "side": "BUY",
-                        "qty": filled_qty,
-                        "entry": avg_price,
-                        "bars_open": 0,
-                        "sl": float(sl),
-                        "tp": float(tp),
-                        "stop_limit": float(stop_limit),
-                        "entry_time": datetime.now(timezone.utc),
-                        "oco_order": oco,
-                    }
-                    print(f"Opened spot trade: {self.open_trade}")
-
-            except Exception as exc:
-                print("Spot engine error:", exc)
-                time.sleep(self.poll_seconds)
+        buy = self.broker.market_buy_by_quote(self.symbol, float(quote))
+        filled, avg_price = self.broker.parse_filled_buy(buy)
+        if filled <= 0:
+            return
+        base_fee = sum(Decimal(f["commission"]) for f in buy.get("fills", [])
+                       if f["commissionAsset"] == filters["baseAsset"])
+        sell_qty, _ = self.broker.round_qty_price(self.symbol, Decimal(str(filled)) - base_fee)
+        self.open_trade = {
+            "symbol": self.symbol, "qty": sell_qty, "entry": avg_price, "bars_open": 0,
+            "entry_time": datetime.now(timezone.utc),
+        }
+        try:
+            # The broker derives and rounds the stop-limit price from the stop.
+            oco = self.broker.place_sell_oco(
+                symbol=self.symbol, qty_base=sell_qty,
+                take_profit_price=float(tp), stop_price=float(sl),
+            )
+            self.open_trade["order_list_id"] = oco["orderListId"]
+        except Exception as exc:
+            if isinstance(exc, ValueError) or (
+                isinstance(exc, BinanceAPIException) and exc.code in (-1013, -2010)
+            ):
+                # The exchange explicitly rejected protection or local sizing
+                # failed before submission. Exit the owned quantity, then halt.
+                self._sell_remaining()
+                raise RuntimeError(f"{self.symbol}: protective order rejected, check account") from exc
+            # A lost response may mean the sell pair is already active.
+            # Do not submit another sell against the same balance blindly.
+            raise RuntimeError(
+                f"{self.symbol}: spot buy filled but protection unconfirmed. "
+                "Check the position and open orders manually."
+            ) from exc
 
     def _size_position(self, entry: Decimal, sl: Decimal) -> tuple[Decimal, Decimal]:
         balance = Decimal(str(self.broker.get_usdt_free()))
@@ -119,7 +121,7 @@ class SpotEngine:
             return Decimal("0"), Decimal("0")
 
         risk_amount = balance * Decimal(str(self.risk_per_trade))
-        qty = risk_amount / sl_dist
+        qty = min(risk_amount / sl_dist, balance * Decimal("0.998") / entry)
 
         qty, _ = self.broker.round_qty_price(self.symbol, qty, None)
         filters = self.broker.get_filters(self.symbol)
@@ -134,16 +136,16 @@ class SpotEngine:
         return qty, quote
 
     def _force_exit(self) -> None:
-        try:
-            self.broker.cancel_all_orders(self.symbol)
-        except Exception as exc:
-            print("Error cancelling spot orders:", exc)
+        # Cancel only our pair, then sell at most the remaining owned quantity.
+        self.broker.cancel_oco(self.symbol, order_list_id=self.open_trade["order_list_id"])
+        self._sell_remaining()
 
-        position = self.broker.get_position(self.symbol)
-        if position["amt"] > 0:
-            try:
-                self.broker.market_sell(self.symbol, position["amt"])
-            except Exception as exc:
-                print("Error market-selling spot position:", exc)
-
+    def _sell_remaining(self):
+        remaining = Decimal(str(self.broker.get_position(self.symbol)["amt"]))
+        qty = min(remaining, self.open_trade["qty"])
+        minimum = self.broker.get_filters(self.symbol)["minQty"]
+        if qty >= minimum:
+            self.broker.market_sell(self.symbol, qty)
+            if Decimal(str(self.broker.get_position(self.symbol)["amt"])) >= minimum:
+                raise RuntimeError(f"{self.symbol}: spot close unconfirmed, check account")
         self.open_trade = None

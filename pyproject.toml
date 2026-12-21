@@ -13,7 +13,8 @@ dependencies = [
   "pandas>=2.0",
   "matplotlib>=3.7",
   "PyYAML>=6.0",
-  "python-binance>=1.0.19",
+  "python-binance>=1.0.38",
+  "requests>=2.31",
   "python-dotenv>=1.0.0",
   "ta>=0.11.0",
 ]

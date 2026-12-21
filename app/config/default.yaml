@@ -1,14 +1,25 @@
-mode: live   # live | paper | backtest
+# Futures testnet accepts a list, e.g. [XRPUSDT, BTCUSDT]. Other modes use the first.
 SYMBOL: XRPUSDT
 LOOKBACK: 250
 POLL_SECONDS: 30
 INTERVAL: 1h
 RISK:
   RISK_PER_TRADE: 0.02
+  MAX_POSITIONS: 2
+  MAX_PORTFOLIO_RISK: 0.04
+  MAX_MARGIN_FRACTION: 0.50
   MAX_LEVERAGE: 5
   MAX_BARS_PER_TRADE: 20
+# Explicit profile selection. The offline comparison never changes these.
 strategy:
-  name: FibBounce
-  params:
-    ATR_MULT_SL: 1.0
-    ATR_MULT_TP: 2.0
+  futures: simple
+  spot: volume_12
+
+# Offline simulation assumptions for the bundled XRPUSDT candles.
+BACKTEST:
+  TAKER_FEE: 0.0004
+  SLIPPAGE_BPS: 5
+  STEP_SIZE: 0.1
+  MIN_QTY: 0.1
+  MIN_NOTIONAL: 5
+  TICK_SIZE: 0.0001

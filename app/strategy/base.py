@@ -1,17 +1,11 @@
 from abc import ABC, abstractmethod
 
-class Strategy(ABC):
-    @abstractmethod
-    def evaluate(self, df):
-        """
-        Evaluate the latest candle and return a trade signal.
-        Must return dict like:
-        {
-            "signal": "long" or "short" or None,
-            "entry": float,
-            "sl": float,
-            "tp": float,
-        }
-        """
-        pass
 
+class Strategy(ABC):
+    def evaluate(self, df):
+        """Evaluate the latest prepared candle using the backtest signal logic."""
+        return self.test_evaluate(df, len(df) - 1)
+
+    @abstractmethod
+    def test_evaluate(self, df, i):
+        """Return a signal and, for entries, the entry, stop and target prices."""

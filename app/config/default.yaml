@@ -1,4 +1,5 @@
 mode: live   # live | paper | backtest
+# Futures testnet accepts a list, e.g. [XRPUSDT, BTCUSDT]. Other modes use the first.
 SYMBOL: XRPUSDT
 LOOKBACK: 250
 POLL_SECONDS: 30

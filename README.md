@@ -31,18 +31,37 @@ per fill). These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
 
-## Single-symbol futures engine
+## Futures testnet workers
 
-CLI option 1 uses Binance USD-M Futures Testnet. It requires one-way position mode,
-`API_KEY_TEST` and `API_SECRET_TEST`. Use a dedicated symbol with no positions or
-open orders. Do not trade that symbol manually or from another bot while this
-engine runs. Binance combines one-way positions for the same symbol.
+CLI option 1 uses Binance USD-M Futures Testnet with one-way position mode,
+`API_KEY_TEST` and `API_SECRET_TEST`. The default `SYMBOL: XRPUSDT` starts one
+worker. To run multiple futures workers, replace that line in
+`app/config/default.yaml` with a list such as
 
-The engine evaluates completed candles and checks protection on each poll.
-Ctrl+C or SIGTERM requests shutdown. The worker finishes handling any in-flight
-entry, then attempts a reduce-only market close. It checks for zero exposure
-before canceling this run's remaining conditional orders. Missing protection or
-a fatal worker error also triggers this shutdown path.
+```yaml
+SYMBOL: [XRPUSDT, BTCUSDT]
+```
+
+Only option 1 uses the full list. Spot and backtests use the first entry.
+The bundled historical files require XRPUSDT first.
+
+Each worker has its own strategy, data client, broker, risk manager and trade
+state. All workers use the same account. **Risk is per trade.** There is no
+portfolio limit or margin reservation yet. Concurrent entries may size against
+the same available balance. Keep the single-symbol default to avoid this risk.
+
+Before trading, the supervisor checks every symbol for exchange filters,
+one-way mode, existing positions and open orders. A failed check or thread
+startup aborts the whole group before any worker can trade. Do not trade any
+configured symbol manually or from another bot while the workers run. Binance
+combines one-way positions for the same symbol.
+
+Workers evaluate completed candles and check protection each poll. Ctrl+C,
+SIGTERM or a fatal worker error requests shutdown for the whole group. Each
+worker finishes any in-flight entry and attempts a reduce-only market close
+for its own trade. It confirms zero exposure before canceling its remaining
+conditional orders. The supervisor waits for all workers to finish before
+closing their connections and reporting any failures.
 
 If an entry or shutdown cannot be confirmed, check the position, ordinary
 orders and conditional orders directly on the exchange before restarting.

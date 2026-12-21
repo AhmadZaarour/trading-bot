@@ -16,7 +16,7 @@ class Engine:
     """Single-symbol futures worker. Only the run thread changes exchange state."""
 
     def __init__(self, data, broker, risk, strategy, symbol, interval, lookback,
-                 max_leverage, risk_per_trade, max_bars_per_trade, pol_seconds):
+                 max_leverage, risk_per_trade, max_bars_per_trade, pol_seconds, *, stop_event=None):
         self.data = data
         self.broker = broker
         self.risk = risk
@@ -30,7 +30,7 @@ class Engine:
         self.poll_seconds = pol_seconds
         self.last_seen_close = None
         self.open_trade = None
-        self.stop_event = threading.Event()
+        self.stop_event = stop_event if stop_event is not None else threading.Event()
         self._closing = False
 
     def run(self):

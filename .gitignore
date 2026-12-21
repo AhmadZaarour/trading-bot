@@ -134,6 +134,10 @@ celerybeat.pid
 # SageMath parsed files
 *.sage.py
 
+# Local trading preferences
+/app/config/user.yaml
+/app/config/.user.yaml.*
+
 # Environments
 .env
 .envrc

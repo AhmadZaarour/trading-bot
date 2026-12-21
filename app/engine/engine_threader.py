@@ -4,6 +4,7 @@ import logging
 import threading
 from contextlib import ExitStack
 
+from config.validation import configured_symbols
 from engine.broker import BinanceFuturesBroker
 from engine.data import BinanceDataProvider
 from engine.engine import Engine
@@ -14,31 +15,12 @@ from engine.risk import RiskManager
 log = logging.getLogger(__name__)
 
 
-def configured_symbols(value):
-    """Normalize the legacy single-symbol setting and reject duplicate workers."""
-    if isinstance(value, str):
-        value = [value]
-    if not isinstance(value, list) or not value:
-        raise ValueError("SYMBOL must be a symbol or a nonempty list of symbols")
-    symbols = []
-    for item in value:
-        if not isinstance(item, str) or not item.strip().isalnum():
-            raise ValueError(f"Invalid SYMBOL entry: {item!r}")
-        symbol = item.strip().upper()
-        if symbol in symbols:
-            raise ValueError(f"Duplicate symbol: {symbol}")
-        symbols.append(symbol)
-    return tuple(symbols)
-
-
 class EngineThreader(threading.Thread):
     """One-shot supervisor. Run synchronously in the CLI to propagate failures."""
 
     def __init__(self, config, strategy_factory):
         super().__init__(name="futures-supervisor")
         self.symbols = configured_symbols(config["SYMBOL"])
-        if any(not symbol.endswith("USDT") or symbol == "USDT" for symbol in self.symbols):
-            raise ValueError("Futures workers require USDT pairs")
         if not callable(strategy_factory):
             raise TypeError("Pass a strategy factory, e.g. SimpleStrategy")
         self.strategy_factory = strategy_factory

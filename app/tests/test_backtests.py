@@ -8,6 +8,7 @@ import main
 from backtest.offline import HistoricalData, SimulationBroker
 from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
+from config.settings import SettingsManager
 from engine.risk import RiskManager
 
 
@@ -127,8 +128,9 @@ class BacktestTests(unittest.TestCase):
         with patch("engine.broker.Client") as futures, patch("engine.spot_broker.Client") as spot, \
                 patch("engine.data.Client") as data, patch("builtins.input", side_effect=["2", "4"]), \
                 patch.object(Backtester, "run", autospec=True) as run:
-            main.main()
-            main.main()
+            settings = SettingsManager().defaults()
+            main.main(settings)
+            main.main(settings)
         self.assertEqual([call.args[0].market for call in run.call_args_list], ["Futures", "Spot"])
         futures.assert_not_called()
         spot.assert_not_called()

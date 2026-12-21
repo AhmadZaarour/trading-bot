@@ -10,6 +10,7 @@ import pandas as pd
 import yaml
 
 import main
+from config.settings import Settings
 from engine.engine_threader import EngineThreader, configured_symbols
 from strategy.simple_strategy import SimpleStrategy
 
@@ -159,9 +160,9 @@ class ThreaderTests(unittest.TestCase):
                 signal.getsignal(sig)(sig, None)
                 self.assertTrue(supervisor.stop_event.is_set())
 
-        with patch("builtins.input", return_value="1"), patch("main.yaml.safe_load", return_value=self.config), \
+        with patch("builtins.input", return_value="1"), \
                 patch.object(EngineThreader, "run", autospec=True, side_effect=interrupt) as run:
-            main.main()
+            main.main(Settings.from_dict(self.config))
         run.assert_called_once()
         for sig, original in previous.items():
             self.assertIs(signal.getsignal(sig), original)
@@ -174,7 +175,7 @@ class ThreaderTests(unittest.TestCase):
             return pd.DataFrame()
 
         self.providers[0].latest_df.side_effect = interrupt
-        with patch("builtins.input", return_value="1"), patch("main.yaml.safe_load", return_value=self.config):
-            main.main()
+        with patch("builtins.input", return_value="1"):
+            main.main(Settings.from_dict(self.config))
         self.broker_factory.assert_called_once_with(testnet=True)
         self.providers[0].latest_df.assert_called_once_with("XRPUSDT", "1h", 251)

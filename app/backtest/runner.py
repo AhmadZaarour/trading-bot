@@ -15,11 +15,14 @@ class Backtester:
     market = "Futures"
     sides = ("long", "short")
 
-    def __init__(self, risk, broker, strategy, data, config, initial_balance=1000):
+    def __init__(self, risk, broker, strategy, data, config, initial_balance=None):
         self.risk = risk
         self.broker = broker
         self.strategy = strategy
         self.data = data
+        settings = config.get("BACKTEST", {})
+        if initial_balance is None:
+            initial_balance = settings.get("INITIAL_BALANCE", 1000)
         self.initial_balance = float(initial_balance)
         self.leverage = config["RISK"].get("MAX_LEVERAGE", 1)
         self.risk_per_trade = config["RISK"]["RISK_PER_TRADE"]
@@ -27,7 +30,6 @@ class Backtester:
         self.symbol = config["SYMBOL"]
         self.interval = config["INTERVAL"]
         self.lookback = config["LOOKBACK"]
-        settings = config.get("BACKTEST", {})
         self.limit = settings.get("LIMIT")
         self.slippage_bps = float(settings.get("SLIPPAGE_BPS", 5))
         self.taker_fee = float(settings.get("TAKER_FEE", 0.0004))

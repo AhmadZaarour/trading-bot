@@ -5,7 +5,8 @@ import numpy as np
 import matplotlib.pyplot as plt
 import yaml
 
-from backtest.offline import floor_step
+from engine.portfolio import Portfolio
+from engine.precision import floor_step
 from indicators.features import add_indicators
 
 
@@ -36,9 +37,14 @@ class Backtester:
             raise ValueError("Invalid balance, holding period or lookback")
         if not 0 <= self.taker_fee < 1 or not 0 <= self.slippage_pct < 1:
             raise ValueError("Invalid fee or slippage")
+        self.portfolio = Portfolio(
+            config["RISK"], fee=self.taker_fee, slippage=self.slippage_pct
+        ) if risk is not None else None
         self._reset()
 
     def _reset(self):
+        if self.portfolio:
+            self.portfolio.release(self.symbol)
         self.balance = self.initial_balance
         self.equity_curve = [self.balance]
         self.trades = []
@@ -113,9 +119,14 @@ class Backtester:
         }
 
     def _size_position(self, entry, sl, filters):
-        return self.risk.safe_position_size(
+        qty = self.risk.safe_position_size(
             entry, sl, self.balance, filters, self.leverage, self.risk_per_trade,
             taker_fee=self.taker_fee, slippage_pct=self.slippage_pct,
+        )
+
+        # Simulations size at the known slipped fill, so no pending-entry buffer.
+        return self.portfolio.reserve(
+            self.symbol, self.balance, self.balance, entry, sl, qty, filters, pending=False
         )
 
     def _resolve_exit(self, trade, row, last):
@@ -243,6 +254,8 @@ class Backtester:
         trade["result"] = "win" if net_pnl > 0 else "loss" if net_pnl < 0 else "breakeven"
 
         self.trades.append(trade)
+        if self.portfolio:
+            self.portfolio.release(self.symbol)
 
     def _valid_trade_levels(self, side: str, entry: float, sl: float, tp: float) -> bool:
         if side == "long":

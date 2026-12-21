@@ -9,18 +9,12 @@ from dotenv import load_dotenv
 from requests.exceptions import RequestException
 
 from .broker_base import Broker
+from .precision import floor_step
 
 
 def _decimal(value):
     """Binance expects decimal strings, including for very small ticks."""
     return format(Decimal(str(value)), "f")
-
-
-def _floor_step(value, step):
-    if step <= 0:
-        raise ValueError("Exchange step must be positive")
-    unit = Decimal(str(step))
-    return float((Decimal(str(value)) // unit) * unit)
 
 
 class BinanceFuturesBroker(Broker):
@@ -53,10 +47,14 @@ class BinanceFuturesBroker(Broker):
     def set_leverage(self, symbol: str, leverage: int) -> None:
         self.client.futures_change_leverage(symbol=symbol, leverage=leverage)
 
-    def get_balance(self) -> float:
+    def get_funds(self) -> tuple[float, float]:
         balances = self.client.futures_account_balance()
         usdt = next(b for b in balances if b["asset"] == "USDT")
-        return float(usdt["availableBalance"])
+        equity = float(usdt["balance"]) + min(0.0, float(usdt.get("crossUnPnl", 0)))
+        return equity, float(usdt["availableBalance"])
+
+    def get_balance(self) -> float:
+        return self.get_funds()[1]
 
     def get_position(self, symbol: str) -> Dict[str, Any]:
         positions = self.client.futures_position_information(symbol=symbol)
@@ -137,7 +135,7 @@ class BinanceFuturesBroker(Broker):
             raise RuntimeError(f"{symbol} still has protective orders")
 
     def round_step(self, qty, step):
-        return _floor_step(qty, step)
+        return floor_step(qty, step)
 
     def round_tick(self, price, tick):
-        return _floor_step(price, tick)
+        return floor_step(price, tick)

@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from engine.broker import BinanceFuturesBroker
 from engine.data import BinanceDataProvider
 from engine.engine import Engine
+from engine.portfolio import Portfolio
 from engine.risk import RiskManager
 
 
@@ -42,6 +43,7 @@ class EngineThreader(threading.Thread):
             raise TypeError("Pass a strategy factory, e.g. SimpleStrategy")
         self.strategy_factory = strategy_factory
         risk = config["RISK"]
+        self.portfolio = Portfolio(risk)
         self.settings = dict(
             interval=config["INTERVAL"],
             lookback=config["LOOKBACK"],
@@ -72,7 +74,7 @@ class EngineThreader(threading.Thread):
         return Engine(
             data=data, broker=broker, risk=RiskManager(broker),
             strategy=self.strategy_factory(), symbol=symbol,
-            stop_event=self.stop_event, **self.settings,
+            stop_event=self.stop_event, portfolio=self.portfolio, **self.settings,
         )
 
     def _work(self, engine):
@@ -92,8 +94,7 @@ class EngineThreader(threading.Thread):
         if self.stop_event.is_set():
             return
         log.info("Starting futures testnet for %s", ", ".join(self.symbols))
-        if len(self.symbols) > 1:
-            log.warning("Risk is per trade. There is no account-wide risk cap.")
+
         with ExitStack() as resources:
             try:
                 # No worker can place an order until every symbol passes preflight

@@ -16,7 +16,8 @@ class Engine:
     """Single-symbol futures worker. Only the run thread changes exchange state."""
 
     def __init__(self, data, broker, risk, strategy, symbol, interval, lookback,
-                 max_leverage, risk_per_trade, max_bars_per_trade, pol_seconds, *, stop_event=None):
+                 max_leverage, risk_per_trade, max_bars_per_trade, pol_seconds, *, stop_event=None, portfolio=None):
+        self.portfolio = portfolio
         self.data = data
         self.broker = broker
         self.risk = risk
@@ -49,6 +50,11 @@ class Engine:
         """Request shutdown. The worker handles any in-flight entry before exiting."""
         self.stop_event.set()
 
+    def _release_trade(self):
+        if self.portfolio is not None:
+            self.portfolio.release(self.symbol)
+        self.open_trade = None
+
     def _close(self):
         self._closing = True
         # Each retry reads the remaining exposure and can only reduce it.
@@ -64,7 +70,7 @@ class Engine:
                 time.sleep(1)
             else:
                 log.info("%s: position flat and exit cleanup complete", self.symbol)
-                self.open_trade = None
+                self._release_trade()
                 self._closing = False
                 return
 
@@ -128,11 +134,21 @@ class Engine:
             return
         self.broker.check_entry(symbol)
         self.risk.ensure_leverage(symbol, self.max_leverage)
+        if self.portfolio is not None:
+            equity, available = self.broker.get_funds()
+        else:
+            available = self.broker.get_balance()
         qty = self.risk.safe_position_size(
-            entry, sl, self.broker.get_balance(), filters, self.max_leverage, self.risk_per_trade
+            entry, sl, available, filters, self.max_leverage, self.risk_per_trade
         )
         if qty <= 0 or self.stop_event.is_set():
             return
+
+        if self.portfolio is not None:
+            qty = self.portfolio.reserve(symbol, equity, available, entry, sl, qty, filters)
+            if not qty:
+                log.info("%s: insufficient portfolio capacity", symbol)
+                return
 
         # Record ownership before submitting. A lost response can still mean a fill.
         # Any failure from here unwinds run() and attempts to flatten immediately.
@@ -141,7 +157,7 @@ class Engine:
             symbol, side, qty, filters=filters, stop_event=self.stop_event
         )
         if order is None:
-            self.open_trade = None
+            self._release_trade()
             return
         if order["status"] != "FILLED":
             raise RuntimeError(f"{symbol}: entry fill unconfirmed")
@@ -151,4 +167,6 @@ class Engine:
             raise RuntimeError(f"{symbol}: invalid fill or exit levels")
         self.open_trade.update(qty=filled, entry=price)
         self.broker.place_exit_orders(symbol, side, filled, sl, tp)
+        if self.portfolio is not None:
+            self.portfolio.confirm(symbol, price, sl, filled)
         log.info("%s: protected %s position of %s at %s", symbol, side, filled, price)

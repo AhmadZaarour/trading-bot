@@ -1,4 +1,4 @@
-from backtest.offline import floor_step
+from engine.precision import floor_step
 from backtest.runner import Backtester
 
 

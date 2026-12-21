@@ -1,8 +1,9 @@
 """Local XRPUSDT candles and simulated exchange rules. No exchange clients."""
-from decimal import Decimal
 from pathlib import Path
 
 import pandas as pd
+
+from engine.precision import floor_step
 
 
 class HistoricalData:
@@ -26,13 +27,6 @@ class HistoricalData:
             print(f"Warning: {gaps.sum()} time gap(s) in {self.path.name}. "
                   "Only recorded candles count toward holding time.")
         return frame
-
-
-def floor_step(value, step):
-    unit = Decimal(str(step))
-    if unit <= 0:
-        raise ValueError("Simulation step must be positive")
-    return float((Decimal(str(value)) // unit) * unit)
 
 
 class SimulationBroker:

@@ -4,6 +4,9 @@ class Broker:
     def get_filters(self, symbol: str) -> Dict[str, Any]:
         raise NotImplementedError
 
+    def get_funds(self) -> tuple[float, float]:
+        raise NotImplementedError
+
     def get_balance(self) -> float:
         raise NotImplementedError
 

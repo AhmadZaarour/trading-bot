@@ -46,9 +46,23 @@ Only option 1 uses the full list. Spot and backtests use the first entry.
 The bundled historical files require XRPUSDT first.
 
 Each worker has its own strategy, data client, broker, risk manager and trade
-state. All workers use the same account. **Risk is per trade.** There is no
-portfolio limit or margin reservation yet. Concurrent entries may size against
-the same available balance. Keep the single-symbol default to avoid this risk.
+state. Workers in the same supervisor share a portfolio. The defaults under
+`RISK` in `app/config/default.yaml` allow two concurrent positions
+(`MAX_POSITIONS`), 2% estimated risk per trade (`RISK_PER_TRADE`), 4% combined
+risk (`MAX_PORTFOLIO_RISK`) and 50% for margin and costs (`MAX_MARGIN_FRACTION`).
+
+The supervisor reserves capacity before submission and counts pending orders.
+It sizes down or skips entries that exceed capacity. Estimates use USDT wallet
+balance less unrealized cross losses, a 10% stop-distance buffer, 0.04% fees
+and 5 basis points of slippage per fill. Local margin reservations also reduce
+the free collateral budget, conservatively counting fills already reflected by
+the exchange. A fill above its reservation triggers group shutdown. Capacity
+returns on a definite no-fill or confirmed closure and exit cleanup.
+
+These are entry limits for one process. They do not control manual positions,
+other bots, later equity declines or losses beyond estimated fills. Offline
+futures simulations apply the limits to one symbol at a time with the configured
+backtest costs and simulated entry fill.
 
 Before trading, the supervisor checks every symbol for exchange filters,
 one-way mode, existing positions and open orders. A failed check or thread

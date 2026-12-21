@@ -64,6 +64,7 @@ class ThreaderTests(unittest.TestCase):
         first, second = supervisor.engines.values()
         self.assertIsNot(first.strategy, second.strategy)
         self.assertIsNot(first.risk, second.risk)
+        self.assertIs(first.portfolio, second.portfolio)
         for i, symbol in enumerate(SYMBOLS):
             engine = supervisor.engines[symbol]
             self.assertIs(engine.risk.broker, self.brokers[i])
@@ -124,7 +125,7 @@ class ThreaderTests(unittest.TestCase):
         broker.get_filters.return_value = {"stepSize": 1, "tickSize": 0.1, "minQty": 1}
         broker.round_tick.side_effect = lambda value, tick: value
         broker.round_step.return_value = 5
-        broker.get_balance.return_value = 1000
+        broker.get_funds.return_value = (1000, 1000)
         broker.market_order.return_value = {"status": "FILLED", "executedQty": "5", "avgPrice": "100"}
         broker.place_exit_orders.side_effect = lambda *args: protected.set()
 
@@ -146,6 +147,7 @@ class ThreaderTests(unittest.TestCase):
         broker.close_all_positions.assert_called_once_with("XRPUSDT")
         self.brokers[1].close_all_positions.assert_not_called()
         self.assertIsNone(supervisor.engines["XRPUSDT"].open_trade)
+        self.assertEqual(supervisor.portfolio.reservations, {})
         self.assertTrue(all(not worker.is_alive() for worker in supervisor.workers.values()))
 
     def test_cli_uses_entire_list_and_restores_signal_handlers(self):

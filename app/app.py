@@ -1,17 +1,11 @@
-"""Minimal WSGI app to avoid deployment 404s on platforms expecting `app` callable.
-
-This repository's interactive UI is Streamlit-based (`app/interface.py`) for local use.
-"""
+"""Minimal WSGI status and health endpoints."""
 
 
 def app(environ, start_response):
     path = environ.get("PATH_INFO", "/")
 
     if path in ("/", ""):
-        body = (
-            "trading-bot is running.\\n"
-            "For local interactive UI run: streamlit run app/interface.py\\n"
-        ).encode("utf-8")
+        body = b"trading-bot is running.\n"
         start_response("200 OK", [("Content-Type", "text/plain; charset=utf-8")])
         return [body]
 

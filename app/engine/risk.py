@@ -1,17 +1,12 @@
 from typing import Dict, Optional
 
-class RiskManager():
+
+class RiskManager:
     def __init__(self, broker):
         self.broker = broker
 
     def ensure_leverage(self, symbol: str, leverage: int):
-
-        try:
-            self.broker.set_leverage(symbol=symbol, leverage=leverage)
-            print(f"Leverage set to {leverage}x for {symbol}.")
-
-        except Exception as e:
-            print("Leverage change warning:", e)
+        self.broker.set_leverage(symbol=symbol, leverage=leverage)
 
     def safe_position_size(
         self,
@@ -65,22 +60,20 @@ class RiskManager():
 
         return qty
 
-    def try_market_order_with_backoff(self, symbol: str, side: str, qty: float, max_retries: int = 4) -> Optional[dict]:
-        attempt = 0
-        filters = self.broker.get_symbol_filters(symbol)  # do once
-        step = filters["stepSize"]
-
-        while attempt < max_retries and qty > 0:
+    def try_market_order_with_backoff(
+        self, symbol: str, side: str, qty: float, max_retries: int = 4, *, filters=None, stop_event=None
+    ) -> Optional[dict]:
+        """Only a definitive insufficient-margin rejection is safe to resubmit."""
+        if filters is None:
+            filters = self.broker.get_filters(symbol)
+        step = filters.get("marketStepSize", filters["stepSize"])
+        for _ in range(max_retries):
+            if qty <= 0 or qty < filters["minQty"] or (stop_event and stop_event.is_set()):
+                break
             try:
                 return self.broker.market_order(symbol, side, qty)
-            except Exception as e:
-                msg = str(e).lower()
-                print(f"Order attempt {attempt+1} failed: {e}")
-
-                if "-2019" in msg or "insufficient" in msg:
-                    qty = self.broker.round_step(qty * 0.8, step)
-                    attempt += 1
-                    continue
-                raise
-
+            except Exception as exc:
+                if getattr(exc, "code", None) != -2019:
+                    raise
+                qty = self.broker.round_step(qty * 0.8, step)
         return None

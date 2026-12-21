@@ -1,13 +1,18 @@
-from .base import Strategy
 from indicators.features import (
     rr_for,
     get_bullish_indicators,
     get_bearish_indicators,
-    dynamic_tp_sl_long_oco,
+    get_resistance_levels,
     dynamic_tp_sl,
 )
 
+from .base import Strategy
+
+
 class AdaptiveSpotStrategy(Strategy):
+    # EMA200 removes 199 rows. The evaluation needs 206 prepared candles.
+    min_raw_candles = 405
+
     def __init__(
         self,
         min_rr: float = 1.6,
@@ -22,14 +27,7 @@ class AdaptiveSpotStrategy(Strategy):
         self.require_above_ema200 = require_above_ema200
         self.require_trend = require_trend
 
-    def evaluate(self, df):
-        i = len(df) - 1
-        return self._evaluate(df, i)
-
     def test_evaluate(self, df, i):
-        return self._evaluate(df, i)
-
-    def _evaluate(self, df, i):
         if i < 205:  # needs ema_200 + slope window
             return {"signal": None}
 
@@ -40,8 +38,10 @@ class AdaptiveSpotStrategy(Strategy):
 
         atr = float(curr["atr"]) if "atr" in df.columns else entry * 0.002
 
-        volume_ma = curr.get("volume_sma_20", df["volume"].rolling(20).mean().iloc[i])
+        volume_ma = curr["volume_sma_20"] if "volume_sma_20" in curr else df["volume"].rolling(20).mean().iloc[i]
         vol_ok = curr["volume"] >= self.vol_mult * volume_ma
+        if not vol_ok:
+            return {"signal": None}
 
         # Trend / regime
         ema_gap = abs(curr["ema_50"] - curr["ema_200"]) / max(entry, 1e-12)
@@ -58,27 +58,11 @@ class AdaptiveSpotStrategy(Strategy):
 
         # Indicators + SR
         bull_pattern, bull_ind, bull_sr = get_bullish_indicators(
-            df, i, df.iloc[i - 2], prev1, curr, volume_ma
+            df, i, df.iloc[i - 2], prev1, curr
         )
-        bear_pattern, bear_ind, bear_sr = get_bearish_indicators(
-            df, i, df.iloc[i - 2], prev1, curr, volume_ma
-        )
-
-        # ATR multipliers (slightly wider for wicky 1h alts)
-        atr_mult_tp = 3.0
-        atr_mult_sl = 1.7
-
-        tp, stop, stop_limit = dynamic_tp_sl_long_oco(
-            entry,
-            bear_sr,   # resistances
-            bull_sr,   # supports
-            atr,
-            atr_mult_sl=atr_mult_sl,
-            atr_mult_tp=atr_mult_tp,
-            # if your helper supports these, set them wider for $5–$15 coins:
-            tp_buffer=0.002,          # 0.2% below resistance
-            sl_buffer=0.002,          # 0.2% below support
-            stop_limit_offset=0.002,  # 0.2% below stop
+        resistance = get_resistance_levels(df, i, curr)
+        tp, stop, _, _ = dynamic_tp_sl(
+            entry, resistance, bull_sr, atr, atr_mult_sl=1.7, atr_mult_tp=3.0
         )
 
         # sanity + RR
@@ -90,7 +74,6 @@ class AdaptiveSpotStrategy(Strategy):
             return {"signal": None}
 
         macd_hist = curr["macd_hist"]
-        macd_hist_prev = prev1["macd_hist"]
 
         # Trend continuation (tighter)
         trend_long = (
@@ -100,13 +83,11 @@ class AdaptiveSpotStrategy(Strategy):
             and macd_hist > 0
             and curr["rsi"] >= 55
             and ema_slope > 0
-            and vol_ok
         )
 
         # Breakout: require a real cross + volume
         bb_width = curr.get("bb_width", 0.0)
-        idx = curr.name
-        bb_width_ma = df.loc[:idx, "bb_width"].rolling(50).mean().iloc[-1] if "bb_width" in df.columns else None
+        bb_width_ma = df["bb_width"].iloc[i - 49:i + 1].mean() if "bb_width" in df.columns else None
 
         breakout_long = (
             bb_width_ma
@@ -114,13 +95,10 @@ class AdaptiveSpotStrategy(Strategy):
             and prev1["close"] <= prev1["bb_high"]
             and curr["close"] > curr["bb_high"]
             and curr["rsi"] >= 60
-            and vol_ok
         )
 
-        # Score (keep yours but make volume meaningful)
         def score_setup(has_pattern, indicators):
-            score = 0.0
-            score += 0.25 if vol_ok else 0.0
+            score = 0.25  # volume gate already passed
             score += 0.20 if has_pattern else 0.0
             score += 0.15 if indicators.get("rsi_divergence") else 0.0
             score += 0.10 if indicators.get("flag_pattern") or indicators.get("triangle_confluence") else 0.0
@@ -136,7 +114,6 @@ class AdaptiveSpotStrategy(Strategy):
                     "entry": entry,
                     "sl": stop,
                     "tp": tp,
-                    "stop_limit": stop_limit,
                     "rr": rr_long,
                     "atr": curr["atr"],
                     "regime": regime,
@@ -145,7 +122,11 @@ class AdaptiveSpotStrategy(Strategy):
 
         return {"signal": None}
 
+
 class AdaptiveFuturesStrategy(Strategy):
+    # EMA200 removes 199 rows. The evaluation needs 206 prepared candles.
+    min_raw_candles = 405
+
     def __init__(
         self,
         min_rr: float = 1.5,
@@ -160,14 +141,7 @@ class AdaptiveFuturesStrategy(Strategy):
         self.score_min = score_min
         self.allow_range = allow_range
 
-    def evaluate(self, df):
-        i = len(df) - 1
-        return self._evaluate(df, i)
-
     def test_evaluate(self, df, i):
-        return self._evaluate(df, i)
-
-    def _evaluate(self, df, i):
         # Need enough history for ema_200 and slope windows
         if i < 205:
             return {"signal": None}
@@ -186,13 +160,6 @@ class AdaptiveFuturesStrategy(Strategy):
         )
         vol_ok = curr["volume"] >= self.vol_mult * volume_ma
 
-        bull_pattern, bull_ind, bull_sr = get_bullish_indicators(
-            df, i, df.iloc[i - 2], prev1, curr, volume_ma
-        )
-        bear_pattern, bear_ind, bear_sr = get_bearish_indicators(
-            df, i, df.iloc[i - 2], prev1, curr, volume_ma
-        )
-
         # Trend strength (stricter)
         ema_gap = abs(curr["ema_50"] - curr["ema_200"]) / max(entry, 1e-12)
         ema_slope = (curr["ema_50"] - prev5["ema_50"]) / max(entry, 1e-12)
@@ -203,47 +170,6 @@ class AdaptiveFuturesStrategy(Strategy):
             and abs(ema_slope) >= 0.0004
         )
         regime = "trend" if trend_strength else "range"
-
-        # Volatility sanity (keep your idea, slightly tighter bounds)
-        idx = curr.name
-        curr_atr_pct = curr["atr"] / max(curr["close"], 1e-12)
-        atr_ma_pct = (df.loc[:idx, "atr"] / df.loc[:idx, "close"]).rolling(50).mean().iloc[-1]
-        atr_ok = True
-        if atr_ma_pct and atr_ma_pct > 0:
-            atr_ok = 0.7 * atr_ma_pct <= curr_atr_pct <= 2.5 * atr_ma_pct
-
-        # Dynamic ATR multipliers
-        # (slightly wider SL in high-vol regimes)
-        volatility_regime = "high" if atr_ma_pct and curr_atr_pct > 1.25 * atr_ma_pct else "normal"
-        if regime == "trend":
-            atr_mult_tp = 3.0 if volatility_regime == "normal" else 2.6
-            atr_mult_sl = 1.7 if volatility_regime == "normal" else 2.0
-            min_rr = max(self.min_rr, 1.7)
-        else:
-            atr_mult_tp = 1.7
-            atr_mult_sl = 1.2
-            min_rr = max(self.min_rr, 1.35)
-
-        # TP/SL (long & short)
-        tp_long, sl_long, tp_short, sl_short = dynamic_tp_sl(
-            entry,
-            bear_sr,  # resistances
-            bull_sr,  # supports
-            atr,
-            atr_mult_sl=atr_mult_sl,
-            atr_mult_tp=atr_mult_tp,
-        )
-
-        # basic sanity
-        if sl_long >= entry or tp_long <= entry:
-            rr_long = -1e9
-        else:
-            rr_long = rr_for("long", curr["close"], tp_long, sl_long)
-
-        if sl_short <= entry or tp_short >= entry:
-            rr_short = -1e9
-        else:
-            rr_short = rr_for("short", curr["close"], tp_short, sl_short)
 
         macd_hist = curr["macd_hist"]
         macd_hist_prev = prev1["macd_hist"]
@@ -274,7 +200,7 @@ class AdaptiveFuturesStrategy(Strategy):
 
         # Breakouts: require real cross + squeeze expansion + volume
         bb_width = curr.get("bb_width", 0.0)
-        bb_width_ma = df.loc[:idx, "bb_width"].rolling(50).mean().iloc[-1] if "bb_width" in df.columns else None
+        bb_width_ma = df["bb_width"].iloc[i - 49:i + 1].mean() if "bb_width" in df.columns else None
 
         breakout_long = (
             bb_width_ma
@@ -315,92 +241,77 @@ class AdaptiveFuturesStrategy(Strategy):
             and curr["close"] < curr["ema_20"]
         )
 
+        if not (trend_long or trend_short or breakout_long or breakout_short or range_long or range_short):
+            return {"signal": None}
+
+        bull_pattern, bull_ind, bull_sr = get_bullish_indicators(
+            df, i, df.iloc[i - 2], prev1, curr
+        )
+        bear_pattern, bear_ind, bear_sr = get_bearish_indicators(
+            df, i, df.iloc[i - 2], prev1, curr
+        )
+
+        # Volatility sanity (keep your idea, slightly tighter bounds)
+        curr_atr_pct = curr["atr"] / max(curr["close"], 1e-12)
+        atr_ma_pct = (df["atr"].iloc[i - 49:i + 1] / df["close"].iloc[i - 49:i + 1]).mean()
+        atr_ok = True
+        if atr_ma_pct and atr_ma_pct > 0:
+            atr_ok = 0.7 * atr_ma_pct <= curr_atr_pct <= 2.5 * atr_ma_pct
+
+        # Dynamic ATR multipliers
+        # (slightly wider SL in high-vol regimes)
+        volatility_regime = "high" if atr_ma_pct and curr_atr_pct > 1.25 * atr_ma_pct else "normal"
+        if regime == "trend":
+            atr_mult_tp = 3.0 if volatility_regime == "normal" else 2.6
+            atr_mult_sl = 1.7 if volatility_regime == "normal" else 2.0
+            min_rr = max(self.min_rr, 1.7)
+        else:
+            atr_mult_tp = 1.7
+            atr_mult_sl = 1.2
+            min_rr = max(self.min_rr, 1.35)
+
+        # TP/SL (long & short)
+        tp_long, sl_long, tp_short, sl_short = dynamic_tp_sl(
+            entry,
+            bear_sr,  # resistances
+            bull_sr,  # supports
+            atr,
+            atr_mult_sl=atr_mult_sl,
+            atr_mult_tp=atr_mult_tp,
+        )
+
+        rr_long = rr_for("long", entry, tp_long, sl_long)
+        rr_short = rr_for("short", entry, tp_short, sl_short)
+
         def score_setup(has_pattern, indicators, is_trend: bool):
             score = 0.0
             score += 0.25 if atr_ok else 0.0
             score += 0.25 if vol_ok else 0.0
             score += 0.20 if has_pattern else 0.0
-            #score += 0.15 if indicators.get("rsi_divergence") else 0.0
             score += 0.10 if indicators.get("flag_pattern") or indicators.get("triangle_confluence") else 0.0
             score += 0.05 if indicators.get("fib_bounce") else 0.0
             score += 0.10 if is_trend else 0.0
             return score
 
+        narrow_range = bb_width_ma and bb_width < bb_width_ma * 1.05
+        setups = (
+            ("long", trend_long or breakout_long, True, bull_pattern, bull_ind, sl_long, tp_long, rr_long),
+            ("short", trend_short or breakout_short, True, bear_pattern, bear_ind, sl_short, tp_short, rr_short),
+            ("long", range_long and narrow_range, False, bull_pattern, bull_ind, sl_long, tp_long, rr_long),
+            ("short", range_short and narrow_range, False, bear_pattern, bear_ind, sl_short, tp_short, rr_short),
+        )
         candidates = []
-
-        # LONG candidates
-        if (trend_long or breakout_long) and rr_long >= min_rr:
-            score = score_setup(bull_pattern, bull_ind, is_trend=True)
+        for side, active, is_trend, pattern, indicators, sl, tp, rr in setups:
+            if not active or rr < min_rr:
+                continue
+            score = score_setup(pattern, indicators, is_trend)
             if score >= self.score_min:
-                candidates.append(
-                    self._trade_filler("long", curr["rsi"], curr["ema_20"],
-                      volume_ma, curr["atr"], ema_gap, 
-                      ema_slope, entry, curr["close"], 
-                      sl_long, tp_long, rr_long, 
-                      regime, score, atr_ok, bull_pattern)
-                )
+                candidates.append({
+                    "signal": side, "entry": entry, "sl": sl, "tp": tp,
+                    "score": score, "rr": rr, "regime": regime, "pattern": pattern,
+                    "rsi": curr["rsi"], "ema20": curr["ema_20"], "close": curr["close"],
+                    "volume_ma": volume_ma, "atr": atr, "atr_ok": atr_ok,
+                    "ema_gap": ema_gap, "ema_slope": ema_slope,
+                })
 
-        # SHORT candidates
-        if (trend_short or breakout_short) and rr_short >= min_rr:
-            score = score_setup(bear_pattern, bear_ind, is_trend=True)
-            if score >= self.score_min:
-                candidates.append(
-                    self._trade_filler("short", curr["rsi"], curr["ema_20"],
-                      volume_ma, curr["atr"], ema_gap, 
-                      ema_slope, entry, curr["close"], 
-                      sl_short, tp_short, rr_short, 
-                      regime, score, atr_ok, bear_pattern)
-                )
-
-        # Range (optional)
-        if range_long and rr_long >= min_rr and bb_width_ma and bb_width < bb_width_ma * 1.05:
-            score = score_setup(bull_pattern, bull_ind, is_trend=False)
-            if score >= self.score_min:
-                candidates.append(
-                    self._trade_filler("long", curr["rsi"], curr["ema_20"],
-                      volume_ma, curr["atr"], ema_gap, 
-                      ema_slope, entry, curr["close"], 
-                      sl_long, tp_long, rr_long, 
-                      regime, score, atr_ok, bull_pattern)
-                )
-
-        if range_short and rr_short >= min_rr and bb_width_ma and bb_width < bb_width_ma * 1.05:
-            score = score_setup(bear_pattern, bear_ind, is_trend=False)
-            if score >= self.score_min:
-                candidates.append(
-                    self._trade_filler("short", curr["rsi"], curr["ema_20"],
-                      volume_ma, curr["atr"], ema_gap, 
-                      ema_slope, entry, curr["close"], 
-                      sl_short, tp_short, rr_short, 
-                      regime, score, atr_ok, bear_pattern)
-                )
-
-        if not candidates:
-            return {"signal": None}
-
-        return max(candidates, key=lambda t: (t["score"], t.get("rr", 0.0)))
-    
-    def _trade_filler(self, signal, rsi, ema20,
-                      volume_ma, atr, ema_gap, 
-                      ema_slope, entry, close, 
-                      sl, tp, rr, regime, score, 
-                      atr_ok, pattern) -> dict:
-        trade = {
-            "signal": signal,
-            "rsi": rsi,
-            "ema20": ema20,
-            "volume_ma": volume_ma,
-            "atr": atr,
-            "ema_gap": ema_gap,
-            "ema_slope": ema_slope,
-            "entry": entry,
-            "close": close,
-            "sl": sl,
-            "tp": tp,
-            "rr": rr,
-            "regime": regime,
-            "score": score,
-            "atr_ok": atr_ok,
-            "pattern": pattern,
-        }
-        return trade
+        return max(candidates, key=lambda t: (t["score"], t["rr"]), default={"signal": None})

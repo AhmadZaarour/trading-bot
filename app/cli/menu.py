@@ -7,6 +7,7 @@ from requests.exceptions import RequestException
 
 from backtest.experiments import saved_reports
 from backtest.optimize import periods, run_comparison
+from backtest.regimes import run_research
 from cli.prompts import choose, confirm, percentage_points
 from cli.settings_menu import Editor, show_settings
 from cli.strategy_menu import describe, strategy_menu
@@ -90,7 +91,7 @@ def history():
             print(f"Could not read report. {exc}")
 
 
-def compare_profiles(settings):
+def compare_profiles(settings, *, research=False):
     try:
         config = settings.for_backtest()
         periods(config)
@@ -98,9 +99,11 @@ def compare_profiles(settings):
         show_window(simulation)
         print(f"Validation     {simulation.VALIDATION_START}   Holdout {simulation.HOLDOUT_START}")
         markets = "futures and spot" if simulation.COMPARISON_MARKET == "both" else simulation.COMPARISON_MARKET
-        if confirm(f"Compare all {markets} profiles on the bundled data?"):
+        prompt = (f"Study offline strategy selection by regime for {markets}?"
+                  if research else f"Compare all {markets} profiles on the bundled data?")
+        if confirm(prompt):
             print("Running offline comparison...")
-            print(run_comparison(config))
+            print(run_research(config) if research else run_comparison(config))
     except (ValueError, OSError) as exc:
         print(f"Comparison failed. {exc}")
 
@@ -142,6 +145,7 @@ def next_run(editor: Editor):
             "Start testnet trading", "Run offline backtest", "Compare strategies",
             "Select or edit strategy profiles", "Settings", "Download historical data",
             "View current configuration", "View saved experiments",
+            "Research strategy selection by regime (offline)",
         ], "Exit")
         if choice == 0:
             if not editor.dirty or confirm("Exit and discard unsaved menu edits?"):
@@ -165,3 +169,5 @@ def next_run(editor: Editor):
             show_settings(editor.current)
         elif choice == 8:
             history()
+        elif choice == 9:
+            compare_profiles(editor.current, research=True)

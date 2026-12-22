@@ -13,7 +13,7 @@ import yaml
 
 import main
 from backtest import experiments, optimize
-from config.settings import SettingsError, SettingsManager
+from config.settings import SettingsError, SettingsManager, read_yaml
 
 
 class ExperimentTests(unittest.TestCase):
@@ -38,6 +38,12 @@ class ExperimentTests(unittest.TestCase):
             optimize.periods(config)
         with self.assertRaisesRegex(ValueError, "doubled"):
             optimize.periods(self.settings.with_overrides({"BACKTEST": {"TAKER_FEE": .5}}).for_backtest())
+
+    def test_invalid_unquoted_yaml_date_is_a_settings_error(self):
+        path = self.root.parent / "dates.yaml"
+        path.write_text("BACKTEST: {START: 2025-02-29}\n")
+        with self.assertRaisesRegex(SettingsError, "dates.yaml"):
+            read_yaml(path)
 
     def test_date_input_and_filtered_comparison_archive(self):
         settings = self.settings.with_overrides(yaml.safe_load("""

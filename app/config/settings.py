@@ -172,7 +172,7 @@ def read_yaml(path: Path) -> dict:
             data = yaml.load(file, Loader=_SettingsLoader)
     except OSError as exc:
         raise SettingsError(f"Cannot read {path}: {exc.strerror}") from exc
-    except (yaml.YAMLError, SettingsError, UnicodeError) as exc:
+    except (yaml.YAMLError, ValueError) as exc:
         raise SettingsError(f"Invalid YAML in {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise SettingsError(f"{path} must contain a settings mapping")

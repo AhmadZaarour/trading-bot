@@ -16,6 +16,7 @@ From the repository root, run `python app/main.py`. The main menu offers these a
 | 6 | Download three years of historical candles to a new CSV |
 | 7 | View the current configuration |
 | 8 | Reopen a locally saved experiment report |
+| 9 | Research offline strategy selection by market regime |
 | 0 | Exit, or go back within a submenu |
 
 For a first offline run, choose **2 → 1 → 1** for a futures backtest or
@@ -206,6 +207,35 @@ select profiles for both testnet and normal backtests.
 | Futures | `simple_corrected` | Passes older and newer candles chronologically and maps support and resistance to their intended inputs |
 | Futures | `adaptive_60`, `adaptive_70`, `adaptive_80` | Adaptive futures strategy with minimum scores 0.60, 0.70 or 0.80 |
 | Spot | `volume_10`, `volume_12` (default), `volume_15`, `volume_18` | Adaptive spot strategy requiring 1.0, 1.2, 1.5 or 1.8 times the 20-bar mean volume |
+
+## Offline strategy selection research
+
+Use main menu **9**, or run the study from `app/`.
+
+```bash
+python -m backtest.regimes --workers 2 --save-results --output ../REGIME_RESULTS.md
+```
+
+The study uses the same markets, profiles, costs and date boundaries as the
+strategy comparison. It tests the original baseline, one fixed profile chosen
+by the existing ranking, and a selector that can switch profiles at signal
+time. Neither selector writes trading preferences or places orders.
+
+At each signal close the selector checks volatility against the prior 168
+hourly bars, then uses ADX and EMA direction to classify the remaining bars.
+Profiles are scored on filled trades grouped by the signal's regime. Training
+and validation each start flat. The selector skips a regime unless one profile
+has at least ten training trades and five validation trades with a positive
+mean net return in both periods. These thresholds are research assumptions.
+Both selections are frozen before holdout evaluation, including the repeat
+at double costs. Existing trades keep their original exits.
+
+[Read the study and selection rules](REGIME_RESULTS.md). On the bundled data,
+no futures regime qualified. The only qualifying spot regime produced four
+holdout trades and lost 7.56%, while the original spot profile gained 10.00%.
+These retrospective results do not support enabling automatic switching in
+testnet. The data covers one pair, and the holdout dates were previously
+examined. A fresh out-of-sample evaluation would be needed before deployment.
 
 ## Spot testnet
 

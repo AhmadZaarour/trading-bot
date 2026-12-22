@@ -139,8 +139,8 @@ def run_comparison(config, workers=2):
     return text
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def study_cli(run, description):
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--overrides", type=Path, help="YAML settings for this run only")
@@ -150,12 +150,16 @@ def main():
         config = SettingsManager().load(args.overrides).for_backtest()
         if args.save_results:
             config["BACKTEST"]["SAVE_RESULTS"] = True
-        text = run_comparison(config, args.workers)
+        text = run(config, args.workers)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
     if args.output:
         args.output.write_text(text, encoding="utf-8")
     print(text)
+
+
+def main():
+    study_cli(run_comparison, __doc__)
 
 
 if __name__ == "__main__":

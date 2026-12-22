@@ -30,6 +30,8 @@ from .patterns_long import (
 
 
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:
+    if len(df) < 28:  # ADX needs two full 14-bar windows.
+        return df.iloc[:0].copy()
     df = df.copy()
     # EMA
     df["ema_20"] = ta.trend.EMAIndicator(df["close"], window=20).ema_indicator()

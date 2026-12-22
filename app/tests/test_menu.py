@@ -19,6 +19,9 @@ class MenuTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        history = patch("past_data.store.ROOT", Path(temp.name) / "data")
+        history.start()
+        self.addCleanup(history.stop)
         self.directory = Path(temp.name)
         self.manager = SettingsManager(self.directory)
         copyfile(CONFIG_DIR / "default.yaml", self.manager.defaults_path)
@@ -28,6 +31,20 @@ class MenuTests(unittest.TestCase):
         with redirect_stdout(output), patch("builtins.input", side_effect=answers):
             main.main(self.manager.load(overrides), self.manager)
         return output.getvalue()
+
+    def test_manage_history_checks_offline_and_requires_confirmation_to_update(self):
+        with patch("cli.menu.manage", return_value=True) as manage:
+            self.session("10", "1", "3", "", "", "", "", "n", "0")
+            manage.assert_not_called()
+            self.session("10", "2", "3", "BTCUSDT, ETHUSDT", "15m, 4h", "2024-01-01", "2024-02-01", "0")
+            items, start, end = manage.call_args.args
+            self.assertEqual(len(items), 8)
+            self.assertEqual(end - start, pd.Timedelta(days=31))
+            self.assertTrue(manage.call_args.kwargs["check"])
+            self.session("10", "1", "2", "", "", "", "", "y", "0")
+            self.assertFalse(manage.call_args.kwargs["check"])
+            item, = manage.call_args.args[0]
+            self.assertEqual((item.market, item.symbol, item.interval), ("spot", "XRPUSDT", "1h"))
 
     def test_cancel_or_interrupt_cannot_start_trading(self):
         with patch("main.EngineThreader") as futures, patch("main.SpotBroker") as spot, \

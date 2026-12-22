@@ -18,6 +18,9 @@ class SettingsTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        history = patch("past_data.store.ROOT", Path(temp.name) / "data")
+        history.start()
+        self.addCleanup(history.stop)
         self.directory = Path(temp.name)
         self.manager = SettingsManager(self.directory)
         self.user = self.manager.user_path

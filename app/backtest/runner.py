@@ -40,28 +40,32 @@ class Backtester:
             raise ValueError("Invalid balance, holding period or lookback")
         if not 0 <= self.taker_fee < 1 or not 0 <= self.slippage_pct < 1:
             raise ValueError("Invalid fee or slippage")
-        self.portfolio = Portfolio(
-            config["RISK"], fee=self.taker_fee, slippage=self.slippage_pct
-        ) if risk is not None else None
+        self.risk_settings = config["RISK"]
+        self.risk_by_symbol = {}
         self._reset()
 
     def _reset(self):
-        if self.portfolio:
-            self.portfolio.release(self.symbol)
+        self.portfolio = Portfolio(
+            self.risk_settings, risk_by_symbol=self.risk_by_symbol,
+            fee=self.taker_fee, slippage=self.slippage_pct,
+        ) if self.risk is not None else None
         self.balance = self.initial_balance
         self.equity_curve = [self.balance]
         self.trades = []
         self.bar_times = pd.DatetimeIndex([])
 
-    def simulate(self, *, start=None, end=None, verbose=True):
-        self._reset()
-        df = self.data.latest_df(symbol=self.symbol, interval=self.interval, limit=self.limit)
+    def _history(self, symbol, end):
+        df = self.data.latest_df(symbol=symbol, interval=self.interval, limit=self.limit)
         # Use earlier candles for indicator warmup only. New periods start
         # flat with fresh capital and never see candles at or beyond end.
         if end is not None:
             df = df.loc[df.index < pd.Timestamp(end)]
-        if df.empty or (end is not None and len(df) < 28):
-            # ADX requires two 14-bar windows before it can be calculated.
+        return df
+
+    def simulate(self, *, start=None, end=None, verbose=True):
+        self._reset()
+        df = self._history(self.symbol, end)
+        if df.empty:
             return self.trades, self.equity_curve
         df = add_indicators(df)
         first = self.lookback
@@ -78,7 +82,7 @@ class Backtester:
         for i in range(first, len(df)):
             row = df.iloc[i]
             if pending is not None:
-                trade = self._open_trade(pending, row, i, filters)
+                trade = self._open_trade(pending, row, i, filters, self.symbol, self.balance)
                 pending = None
 
             # Protection is active immediately after filling at the open.
@@ -92,8 +96,7 @@ class Backtester:
 
             equity = self.balance
             if trade is not None:
-                direction = 1 if trade["side"] == "long" else -1
-                equity += direction * (float(row["close"]) - trade["entry"]) * trade["qty"]
+                equity += self._unrealized(trade, row["close"])
             elif self.balance > 0 and i + 1 < len(df):
                 # Restrict the strategy to information available at this close.
                 signal = self.strategy.test_evaluate(df.iloc[:i + 1], i)
@@ -103,7 +106,7 @@ class Backtester:
 
         return self.trades, self.equity_curve
 
-    def _open_trade(self, signal, row, i, filters):
+    def _open_trade(self, signal, row, i, filters, symbol, equity):
         if any(signal.get(k) is None for k in ("entry", "sl", "tp")):
             return None
         side = signal["signal"]
@@ -121,26 +124,26 @@ class Backtester:
         ):
             return None
 
-        qty = self._size_position(entry, sl, filters)
+        qty = self._size_position(entry, sl, filters, symbol, equity)
         if qty <= 0 or qty * entry < (filters.get("minNotional") or 0):
             return None
         fee = self._calc_fee(entry, qty)
         self.balance -= fee
         return {
-            "side": side, "entry": entry, "sl": sl, "tp": tp, "bars_open": 0,
+            "symbol": symbol, "side": side, "entry": entry, "sl": sl, "tp": tp, "bars_open": 0,
             "qty": qty, "entry_i": i, "entry_fee": fee, "entry_time": row.name,
             "risk_per_unit": abs(entry - sl),
         }
 
-    def _size_position(self, entry, sl, filters):
+    def _size_position(self, entry, sl, filters, symbol, equity):
         qty = self.risk.safe_position_size(
-            entry, sl, self.balance, filters, self.leverage, self.risk_per_trade,
+            entry, sl, equity, filters, self.leverage, self.risk_by_symbol.get(symbol, self.risk_per_trade),
             taker_fee=self.taker_fee, slippage_pct=self.slippage_pct,
         )
 
         # Simulations size at the known slipped fill, so no pending-entry buffer.
         return self.portfolio.reserve(
-            self.symbol, self.balance, self.balance, entry, sl, qty, filters, pending=False
+            symbol, equity, self.balance, entry, sl, qty, filters, pending=False
         )
 
     def _resolve_exit(self, trade, row, last):
@@ -246,14 +249,16 @@ class Backtester:
 
     # ------------------------- Trade Mechanics -------------------------
 
+    @staticmethod
+    def _unrealized(trade, price):
+        direction = 1 if trade["side"] == "long" else -1
+        return direction * (float(price) - trade["entry"]) * trade["qty"]
+
     def _close_trade(self, trade, exit_price, df, i):
         # Exit action depends on side: long exit = SELL, short exit = BUY
         exec_exit = self._apply_slippage(exit_price, side=trade["side"], is_entry=False)
 
-        if trade["side"] == "long":
-            gross_pnl = (exec_exit - trade["entry"]) * trade["qty"]
-        else:
-            gross_pnl = (trade["entry"] - exec_exit) * trade["qty"]
+        gross_pnl = self._unrealized(trade, exec_exit)
 
         exit_fee = self._calc_fee(exec_exit, trade["qty"])
 
@@ -271,7 +276,7 @@ class Backtester:
 
         self.trades.append(trade)
         if self.portfolio:
-            self.portfolio.release(self.symbol)
+            self.portfolio.release(trade["symbol"])
 
     def _valid_trade_levels(self, side: str, entry: float, sl: float, tp: float) -> bool:
         if side == "long":

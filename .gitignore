@@ -212,3 +212,6 @@ __marimo__/
 
 # Local simulation results
 /experiments/
+
+# Locally downloaded historical market data
+/data/

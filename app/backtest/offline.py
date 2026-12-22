@@ -1,30 +1,37 @@
-"""Local XRPUSDT candles and simulated exchange rules. No exchange clients."""
-from pathlib import Path
+"""Local historical candles and simulated exchange rules. No exchange clients."""
 
 import pandas as pd
 
 from engine.precision import floor_step
+from past_data.store import Dataset
+
+
+def history_path(config, market):
+    return Dataset(market, config["SYMBOL"], config["INTERVAL"]).source(
+        config["BACKTEST"].get("DATA_SOURCE", "auto"))
 
 
 class HistoricalData:
-    def __init__(self, market):
+    def __init__(self, market, source="auto"):
         if market not in ("spot", "futures"):
             raise ValueError("Expected spot or futures")
-        self.path = Path(__file__).resolve().parents[1] / "past_data" / f"{market}_3y.csv"
+        self.market = market
+        self.source = source
 
     def latest_df(self, symbol, interval, limit=None):
-        if (symbol, interval) != ("XRPUSDT", "1h"):
-            raise ValueError("Bundled data supports only hourly XRPUSDT")
-        frame = pd.read_csv(self.path, parse_dates=["open_time"], index_col="open_time")
-        if not frame.index.is_monotonic_increasing or not frame.index.is_unique:
-            raise ValueError("Candle timestamps must be unique and increasing")
-        # The collectors fetch through 'now', so the final candle may be incomplete.
-        frame = frame.iloc[:-1]
+        dataset = Dataset(self.market, symbol, interval)
+        path = dataset.source(self.source)
+        if path.suffix == ".parquet":
+            frame = dataset.read()
+        else:
+            frame = pd.read_csv(path, parse_dates=["open_time"], index_col="open_time")
+            # Legacy downloads included a possibly unfinished candle.
+            frame = dataset.validate(frame.iloc[:-1], legacy=True)
         if limit is not None:
             frame = frame.tail(limit)
-        gaps = frame.index.to_series().diff() > pd.Timedelta(hours=1)
-        if gaps.any():
-            print(f"Warning: {gaps.sum()} time gap(s) in {self.path.name}. "
+        gaps = dataset.gaps(frame)
+        if gaps:
+            print(f"Warning: {gaps} missing candle(s) in {path.name}. "
                   "Only recorded candles count toward holding time.")
         return frame
 
@@ -32,9 +39,14 @@ class HistoricalData:
 class SimulationBroker:
     """Static sizing assumptions for historical simulations, not current exchange metadata."""
 
-    def __init__(self, config):
-        settings = config.get("BACKTEST", {})
-        self.filters = {
+    def __init__(self, config, market=None):
+        self.filters = self._filters(config.get("BACKTEST", {}))
+        self.pairs = {symbol: self._filters(values)
+                      for symbol, values in config.get("portfolio_filters", {}).get(market, {}).items()}
+
+    @staticmethod
+    def _filters(settings):
+        return {
             "stepSize": float(settings.get("STEP_SIZE", 0.1)),
             "minQty": float(settings.get("MIN_QTY", 0.1)),
             "minNotional": float(settings.get("MIN_NOTIONAL", 5)),
@@ -42,6 +54,6 @@ class SimulationBroker:
         }
 
     def get_filters(self, symbol):
-        return self.filters
+        return self.pairs[symbol] if self.pairs else self.filters
 
     round_step = staticmethod(floor_step)

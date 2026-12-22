@@ -93,6 +93,7 @@ class BacktestSettings:
     HOLDOUT_START: str = "2025-07-01"
     COMPARISON_MARKET: str = "both"
     SAVE_RESULTS: bool = False
+    DATA_SOURCE: str = "auto"
 
     def __post_init__(self):
         for key in ("START", "END", "VALIDATION_START", "HOLDOUT_START"):
@@ -109,6 +110,8 @@ class BacktestSettings:
             raise SettingsError("VALIDATION_START must precede HOLDOUT_START")
         if self.COMPARISON_MARKET not in ("both", "spot", "futures"):
             raise SettingsError("COMPARISON_MARKET must be both, futures or spot")
+        if self.DATA_SOURCE not in ("auto", "managed", "bundled"):
+            raise SettingsError("DATA_SOURCE must be auto, managed or bundled")
         if type(self.SAVE_RESULTS) is not bool:
             raise SettingsError("SAVE_RESULTS must be true or false")
         if self.LIMIT is not None:

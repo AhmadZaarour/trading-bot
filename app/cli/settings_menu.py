@@ -6,6 +6,16 @@ from cli.worker_menu import show_workers, worker_menu
 from config.settings import INTERVALS, Settings, SettingsError, SettingsManager
 
 
+def optional_date(text):
+    return None if text.lower() == "all" else text
+
+
+def yes_no(text):
+    if text.lower() not in ("yes", "no", "y", "n"):
+        raise ValueError("Enter y or n")
+    return text.lower() in ("y", "yes")
+
+
 def limit(text):
     return None if text.lower() == "all" else int(text)
 
@@ -32,6 +42,12 @@ BACKTEST = (
     ("MIN_QTY", "Minimum quantity", float),
     ("MIN_NOTIONAL", "Minimum order (USDT)", float),
     ("TICK_SIZE", "Price tick", float),
+    ("START", "Start UTC (YYYY-MM-DD or all)", optional_date),
+    ("END", "End excluded (YYYY-MM-DD or all)", optional_date),
+    ("VALIDATION_START", "Validation from (YYYY-MM-DD)", str),
+    ("HOLDOUT_START", "Holdout from (YYYY-MM-DD)", str),
+    ("COMPARISON_MARKET", "Compare (both/futures/spot)", str.lower),
+    ("SAVE_RESULTS", "Save experiments (y/n)", yes_no),
 )
 
 
@@ -116,7 +132,7 @@ class Editor:
             try:
                 change = {key: parse(raw)}
             except (ValueError, ArithmeticError):
-                print("Unchanged. Enter a valid number in the displayed units.")
+                print("Unchanged. Enter y or n." if parse is yes_no else "Unchanged. Enter a valid number in the displayed units.")
                 continue
             self.change({section: change} if section else change)
 

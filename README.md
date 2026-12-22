@@ -15,6 +15,7 @@ From the repository root, run `python app/main.py`. The main menu offers these a
 | 5 | Edit settings, save preferences, reset defaults or discard edits |
 | 6 | Download three years of historical candles to a new CSV |
 | 7 | View the current configuration |
+| 8 | Reopen a locally saved experiment report |
 | 0 | Exit, or go back within a submenu |
 
 For a first offline run, choose **2 → 1 → 1** for a futures backtest or
@@ -93,6 +94,38 @@ per fill). These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
 
+## Backtest windows and saved experiments
+
+Open **5 → 5** to edit backtest settings. Enter UTC dates as `YYYY-MM-DD`.
+The start includes that day's first candle and the end excludes that day.
+Enter `all` to clear either boundary. The simulator applies `LIMIT` to recent
+closed candles first, retains available pre-start history for indicators, and
+starts each evaluation flat. The final included candle closes remaining trades.
+
+For comparisons, set `COMPARISON_MARKET` to `both`, `futures` or `spot`.
+Training must precede validation, which must precede the holdout. Allow enough
+history in all three periods for indicator warmup and the requested lookback.
+These settings illustrate a complete study window.
+
+```yaml
+BACKTEST:
+  START: "2023-03-01"
+  VALIDATION_START: "2024-11-01"
+  HOLDOUT_START: "2025-07-01"
+  END: "2026-01-01"
+  COMPARISON_MARKET: both
+  SAVE_RESULTS: true
+```
+
+Saving is off by default. Enable **5 → 5 → 14** or pass `--save-results` to
+the standalone comparison. Every saved run creates a new timestamped folder
+in the Git-ignored `experiments/` directory. Main menu **8** displays its
+report. The folder contains the effective offline settings, profile parameters,
+dataset SHA-256 digests, numerical results and Markdown report. Single-market
+backtests also include `trades.csv` and `equity.csv`. The first equity row
+holds starting capital. Subsequent rows mark equity at the close of the
+candle identified by its UTC opening time. No exchange credentials are stored.
+
 ## Download historical candles
 
 Main menu option **6** uses the first configured symbol and current interval.
@@ -144,7 +177,7 @@ the nine built-ins and records their parameters in the report.
 
 ## Strategy comparison
 
-Main menu option **3** compares all profiles using the current session settings.
+Main menu option **3** compares all profiles for the selected markets using the current session settings.
 To save a report, run the standalone comparison from the repository root.
 
 ```bash

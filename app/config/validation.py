@@ -2,6 +2,7 @@
 
 from sys import float_info
 from dataclasses import dataclass
+from datetime import date
 
 from strategy.profiles import DEFAULTS
 
@@ -67,6 +68,15 @@ class StrategySettings:
     spot: str = DEFAULTS["spot"]
 
 
+def iso_date(value):
+    # PyYAML parses unquoted dates as date objects.
+    if type(value) is date:
+        return value.isoformat()
+    if not isinstance(value, str) or date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Expected YYYY-MM-DD")
+    return value
+
+
 @dataclass(frozen=True)
 class BacktestSettings:
     TAKER_FEE: float
@@ -77,8 +87,30 @@ class BacktestSettings:
     TICK_SIZE: float
     INITIAL_BALANCE: float = 1000
     LIMIT: int | None = None
+    START: str | None = None
+    END: str | None = None
+    VALIDATION_START: str = "2024-11-01"
+    HOLDOUT_START: str = "2025-07-01"
+    COMPARISON_MARKET: str = "both"
+    SAVE_RESULTS: bool = False
 
     def __post_init__(self):
+        for key in ("START", "END", "VALIDATION_START", "HOLDOUT_START"):
+            value = getattr(self, key)
+            if value is None and key in ("START", "END"):
+                continue
+            try:
+                object.__setattr__(self, key, iso_date(value))
+            except ValueError as exc:
+                raise SettingsError(f"BACKTEST.{key} requires YYYY-MM-DD") from exc
+        if self.START and self.END and self.START >= self.END:
+            raise SettingsError("BACKTEST.START must precede END")
+        if self.VALIDATION_START >= self.HOLDOUT_START:
+            raise SettingsError("VALIDATION_START must precede HOLDOUT_START")
+        if self.COMPARISON_MARKET not in ("both", "spot", "futures"):
+            raise SettingsError("COMPARISON_MARKET must be both, futures or spot")
+        if type(self.SAVE_RESULTS) is not bool:
+            raise SettingsError("SAVE_RESULTS must be true or false")
         if self.LIMIT is not None:
             positive_int("BACKTEST.LIMIT", self.LIMIT)
         for key in ("STEP_SIZE", "MIN_QTY", "MIN_NOTIONAL", "TICK_SIZE", "INITIAL_BALANCE"):

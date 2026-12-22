@@ -5,7 +5,8 @@ from pathlib import Path
 from binance.exceptions import BinanceAPIException, BinanceRequestException
 from requests.exceptions import RequestException
 
-from backtest.optimize import run_comparison
+from backtest.experiments import saved_reports
+from backtest.optimize import periods, run_comparison
 from cli.prompts import choose, confirm, percentage_points
 from cli.settings_menu import Editor, show_settings
 from cli.strategy_menu import describe, strategy_menu
@@ -53,6 +54,7 @@ def review_run(editor, market, backtest):
             print(f"Portfolio risk {percentage_points(risk.MAX_PORTFOLIO_RISK)}%   Position limit {positions}")
         if backtest:
             simulation = settings.BACKTEST
+            show_window(simulation)
             print(f"Balance        {simulation.INITIAL_BALANCE:,.2f} USDT   Candles {simulation.LIMIT or 'all'}")
             print(f"Costs per fill {percentage_points(simulation.TAKER_FEE)}% fee   {simulation.SLIPPAGE_BPS} bps slippage")
         else:
@@ -68,10 +70,35 @@ def review_run(editor, market, backtest):
         editor.edit()
 
 
+def show_window(simulation):
+    print(f"UTC window     {simulation.START or 'first bar'} to {simulation.END or 'end of data'} (end date excluded)")
+    print("Save results  ", "yes" if simulation.SAVE_RESULTS else "no")
+
+
+def history():
+    reports = saved_reports()
+    if not reports:
+        print("No saved experiments. Enable saving under Settings > Backtest settings.")
+        return
+    index = choose("Saved experiments · UTC", [p.parent.name for p in reports])
+    if index:
+        path = reports[index - 1]
+        try:
+            print(path.read_text(encoding="utf-8"))
+            print(f"Experiment files in {path.parent}")
+        except (OSError, UnicodeError) as exc:
+            print(f"Could not read report. {exc}")
+
+
 def compare_profiles(settings):
     try:
         config = settings.for_backtest()
-        if confirm("Compare all futures and spot profiles on the bundled data?"):
+        periods(config)
+        simulation = settings.BACKTEST
+        show_window(simulation)
+        print(f"Validation     {simulation.VALIDATION_START}   Holdout {simulation.HOLDOUT_START}")
+        markets = "futures and spot" if simulation.COMPARISON_MARKET == "both" else simulation.COMPARISON_MARKET
+        if confirm(f"Compare all {markets} profiles on the bundled data?"):
             print("Running offline comparison...")
             print(run_comparison(config))
     except (ValueError, OSError) as exc:
@@ -114,7 +141,7 @@ def next_run(editor: Editor):
         choice = choose(title, [
             "Start testnet trading", "Run offline backtest", "Compare strategies",
             "Select or edit strategy profiles", "Settings", "Download historical data",
-            "View current configuration",
+            "View current configuration", "View saved experiments",
         ], "Exit")
         if choice == 0:
             if not editor.dirty or confirm("Exit and discard unsaved menu edits?"):
@@ -136,3 +163,5 @@ def next_run(editor: Editor):
             download_history(editor.current)
         elif choice == 7:
             show_settings(editor.current)
+        elif choice == 8:
+            history()

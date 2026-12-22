@@ -1,0 +1,133 @@
+"""Interactive run selection. Exchange clients are created only after confirmation."""
+
+from pathlib import Path
+
+from binance.exceptions import BinanceAPIException, BinanceRequestException
+from requests.exceptions import RequestException
+
+from backtest.optimize import run_comparison
+from cli.prompts import choose, confirm
+from cli.settings_menu import Editor, percentage_points, show_settings
+from config.settings import SettingsError
+from past_data.download import fetch_history
+from strategy.profiles import strategy_factory
+
+
+def select_market(title):
+    selection = choose(title, ["Futures", "Spot"])
+    return (None, "futures", "spot")[selection]
+
+
+def review_run(editor, market, backtest):
+    while True:
+        settings = editor.current
+        try:
+            config = settings.for_backtest() if backtest else settings.for_testnet(market)
+        except SettingsError as exc:
+            print(f"Cannot start. {exc}")
+            if not choose("Run settings", ["Edit settings"], "Cancel"):
+                return
+            editor.edit()
+            continue
+
+        risk = settings.RISK
+        symbols = config["SYMBOL"]
+        mode = "Offline backtest" if backtest else "Binance TESTNET"
+        print(f"\n=== {mode} · {market.title()} ===")
+        print("Symbols       ", ", ".join(symbols) if isinstance(symbols, list) else symbols)
+        print("Strategy      ", config["strategy"][market])
+        lookback = settings.LOOKBACK
+        if not backtest:
+            strategy = strategy_factory(config, market)()
+            lookback = max(lookback, getattr(type(strategy), "min_raw_candles", 0))
+        print(f"Interval       {settings.INTERVAL}   Lookback {lookback} candles")
+        print(f"Trade risk     {percentage_points(risk.RISK_PER_TRADE)}%   Hold up to {risk.MAX_BARS_PER_TRADE} bars")
+        if market == "futures":
+            print(f"Leverage cap   {risk.MAX_LEVERAGE}x   Margin cap {percentage_points(risk.MAX_MARGIN_FRACTION)}%")
+            positions = 1 if backtest else min(len(settings.SYMBOL), risk.MAX_POSITIONS)
+            print(f"Portfolio risk {percentage_points(risk.MAX_PORTFOLIO_RISK)}%   Position limit {positions}")
+        if backtest:
+            simulation = settings.BACKTEST
+            print(f"Balance        {simulation.INITIAL_BALANCE:,.2f} USDT   Candles {simulation.LIMIT or 'all'}")
+            print(f"Costs per fill {percentage_points(simulation.TAKER_FEE)}% fee   {simulation.SLIPPAGE_BPS} bps slippage")
+        else:
+            print(f"Polling        Every {settings.POLL_SECONDS} seconds")
+            print("This run can place orders on Binance testnet.")
+            if editor.dirty:
+                print("Unsaved edits will apply to this run and expire when trading stops.")
+        action = choose("Review run", ["Start", "Edit settings"], "Cancel")
+        if action == 1:
+            return config
+        if action == 0:
+            return
+        editor.edit()
+
+
+def compare_profiles(settings):
+    try:
+        config = settings.for_backtest()
+        if confirm("Compare all futures and spot profiles on the bundled data?"):
+            print("Running offline comparison...")
+            print(run_comparison(config))
+    except (ValueError, OSError) as exc:
+        print(f"Comparison failed. {exc}")
+
+
+def download_history(settings):
+    market = select_market("Download historical data")
+    if not market:
+        return
+    symbol = settings.SYMBOL[0]
+    interval = settings.INTERVAL
+    filename = f"{symbol}_{market}_{interval}_3y.csv"
+    raw = input(f"New CSV filename (Enter for {filename}) > ").strip()
+    try:
+        path = Path(raw or filename).expanduser()
+    except RuntimeError as exc:
+        print(f"Invalid path. {exc}")
+        return
+    if path.suffix.lower() != ".csv" or path.exists():
+        print("Choose a new .csv file. Existing files are preserved.")
+        return
+    if not confirm(f"Download three years of {symbol} {market} {interval} candles to {path}?"):
+        return
+    try:
+        frame = fetch_history(market, symbol, interval)
+        if frame.empty:
+            print("No candles returned. No file written.")
+            return
+        frame.to_csv(path, index_label="open_time", mode="x")
+        print(f"Saved {len(frame)} rows to {path}")
+    except (OSError, ValueError, RequestException, BinanceAPIException, BinanceRequestException) as exc:
+        print(f"Download failed. {exc}")
+
+
+def next_run(editor: Editor):
+    """Handle menu actions until the user confirms a run or exits."""
+    while True:
+        title = "Trading bot" + (" · unsaved edits" if editor.dirty else "")
+        choice = choose(title, [
+            "Start testnet trading", "Run offline backtest", "Compare strategies",
+            "Select strategy profiles", "Settings", "Download historical data",
+            "View current configuration",
+        ], "Exit")
+        if choice == 0:
+            if not editor.dirty or confirm("Exit and discard unsaved menu edits?"):
+                return
+        elif choice in (1, 2):
+            backtest = choice == 2
+            market = select_market("Offline backtest" if backtest else "Binance testnet")
+            if market:
+                config = review_run(editor, market, backtest)
+                if config is not None:
+                    return market, backtest, config
+        elif choice == 3:
+            compare_profiles(editor.current)
+        elif choice == 4:
+            editor.strategies()
+        elif choice == 5:
+            editor.edit()
+        elif choice == 6:
+            download_history(editor.current)
+        elif choice == 7:
+            show_settings(editor.current)

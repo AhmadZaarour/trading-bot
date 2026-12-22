@@ -107,6 +107,11 @@ def report(results, selected, initial_balance):
     return "\n".join(lines) + "\n"
 
 
+def run_comparison(config, workers=2):
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return report(*compare(config, pool.map), config["BACKTEST"]["INITIAL_BALANCE"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=2)
@@ -117,8 +122,7 @@ def main():
         config = SettingsManager().load(args.overrides).for_backtest()
     except SettingsError as exc:
         parser.error(str(exc))
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        text = report(*compare(config, pool.map), config["BACKTEST"]["INITIAL_BALANCE"])
+    text = run_comparison(config, args.workers)
     if args.output:
         args.output.write_text(text, encoding="utf-8")
     print(text)

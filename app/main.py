@@ -6,6 +6,8 @@ import signal
 from backtest.offline import HistoricalData, SimulationBroker
 from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
+from cli.menu import next_run
+from cli.settings_menu import Editor
 from config.settings import Settings, SettingsError, SettingsManager, read_yaml
 from engine.data import SpotDataProvider
 from engine.engine_threader import EngineThreader
@@ -15,19 +17,37 @@ from engine.spot_engine import SpotEngine
 from strategy.profiles import strategy_factory
 
 
-def main(settings: Settings | None = None):
-    if settings is None:
-        settings = SettingsManager().load()
+def main(settings: Settings | None = None, manager: SettingsManager | None = None):
+    manager = manager or SettingsManager()
+    editor = Editor(manager, settings or manager.load())
+    while True:
+        try:
+            request = next_run(editor)
+        except (EOFError, KeyboardInterrupt):
+            print("\nLeaving the menu.")
+            return
+        if request is None:
+            return
+        market, backtest, config = request
+        if not backtest:
+            return run_testnet(market, config)
+        run_backtest(market, config)
 
-    choice = input("1 for futures testnet, 2 for futures backtest, 3 for spot testnet, 4 for spot backtest: ")
-    while choice not in ["1", "2", "3", "4"]:
-        choice = input("Invalid choice. Please enter 1, 2, 3, or 4: ")
 
-    market = "futures" if choice in ("1", "2") else "spot"
-    backtest = choice in ("2", "4")
-    config = settings.for_backtest() if backtest else settings.for_testnet(market)
+def run_backtest(market, config):
+    strategy = strategy_factory(config, market)()
+    broker = SimulationBroker(config)
+    data = HistoricalData(market)
+    if market == "futures":
+        tester = Backtester(RiskManager(broker), broker, strategy, data, config)
+    else:
+        tester = SpotBacktester(broker, strategy, data, config)
+    return tester.run()
+
+
+def run_testnet(market, config):
     factory = strategy_factory(config, market)
-    if choice == "1":
+    if market == "futures":
         supervisor = EngineThreader(config, factory)
 
         # Request a cooperative stop even if interrupted during an exchange call.
@@ -42,18 +62,9 @@ def main(settings: Settings | None = None):
                 signal.signal(sig, handler)
         return
 
-    strategy = factory()
-    if backtest:
-        broker = SimulationBroker(config)
-        if choice == "2":
-            tester = Backtester(RiskManager(broker), broker, strategy, HistoricalData("futures"), config)
-        else:
-            tester = SpotBacktester(broker, strategy, HistoricalData("spot"), config)
-        return tester.run()
-
     broker = SpotBroker(testnet=True)
     spot_engine = SpotEngine(
-        SpotDataProvider(testnet=False), broker, strategy,
+        SpotDataProvider(testnet=False), broker, factory(),
         symbol=config["SYMBOL"],
         interval=config["INTERVAL"],
         lookback=config["LOOKBACK"],
@@ -85,10 +96,7 @@ def cli(argv=None):
     except (SettingsError, OSError) as exc:
         parser.error(str(exc))
 
-    try:
-        return main(settings)
-    except SettingsError as exc:
-        parser.error(str(exc))
+    return main(settings, manager)
 
 
 if __name__ == "__main__":

@@ -4,10 +4,38 @@ Crypto trading bot with live engines and backtesting strategies.
 
 ## Run the CLI
 
-From the repository root, run `python app/main.py`. Options 1 and 3 use Binance
-testnet brokers. Options 2 and 4 run offline without API keys.
+From the repository root, run `python app/main.py`. The main menu offers these actions.
+
+| Choice | Action |
+|---|---|
+| 1 | Start Binance testnet trading on futures or spot |
+| 2 | Run an offline futures or spot backtest |
+| 3 | Compare all strategy profiles offline and display the report |
+| 4 | Choose an existing profile for each market |
+| 5 | Edit settings, save preferences, reset defaults or discard edits |
+| 6 | Download three years of historical candles to a new CSV |
+| 7 | View the current configuration |
+| 0 | Exit, or go back within a submenu |
+
+For a first offline run, choose **2 → 1 → 1** for a futures backtest or
+**2 → 2 → 1** for spot. Both return to the menu. Each run shows the effective
+settings and offers Start, Edit settings or Cancel before creating clients.
+Testnet runs can place test orders and exit the CLI when the engine stops.
 
 ## Settings
+
+Choose **5** to edit the interval, symbols, risk limits, engine settings,
+backtest assumptions or strategy defaults. Enter USDT pairs separated by
+commas. In fields marked `%`, enter `1.5` for 1.5% risk or `0.04` for a 0.04%
+fee. YAML uses fractions such as `0.015` and `0.0004`. Press Enter at a value
+prompt to cancel that field. Enter `all` for the full backtest candle history.
+
+Changes apply to the current session immediately. In Settings, **7** reviews
+and saves only fields edited in the menu, **8** removes saved preferences and
+clears session overrides, and **9** discards unsaved menu edits. Each asks
+for confirmation. You can use **4** on the main menu to select strategy
+profiles and then **5 → 7** to save them. A testnet run ends the session,
+so save any edits you want to keep before starting it.
 
 The CLI and strategy comparison load `app/config/default.yaml`, then local
 preferences from `app/config/user.yaml`, then any `--overrides` file. Each
@@ -39,8 +67,8 @@ symbol, interval and candle constraints before opening exchange clients.
 
 ## Offline backtests
 
-- Option 2 defaults to `SimpleStrategy` on futures, with long and short positions.
-- Option 4 defaults to `AdaptiveSpotStrategy` on spot, with cash-funded longs only.
+- Futures backtests default to `SimpleStrategy` with long and short positions.
+- Spot backtests default to `AdaptiveSpotStrategy` with cash-funded longs only.
 
 Both default to 1,000 USDT and read the hourly XRPUSDT files in `app/past_data`.
 The last downloaded candle is excluded because it may have been unfinished.
@@ -67,6 +95,10 @@ from bar returns using a 365-day year and zero risk-free rate.
 
 ## Download historical candles
 
+Main menu option **6** uses the first configured symbol and current interval.
+Choose a market and a new CSV path. The download leaves existing files intact
+and does not replace the data used by offline backtests.
+
 Run `python app/past_data/futures_data.py` or `python app/past_data/spot_data.py`
 to download three years of hourly XRPUSDT candles. Both accept `--symbol`,
 `--interval` and `--output`. The default files are `futures_3y.csv` and
@@ -75,7 +107,8 @@ keep downloads separate from the bundled backtest files.
 
 ## Strategy comparison
 
-Run the offline comparison from the repository root with the following commands.
+Main menu option **3** compares all profiles using the current session settings.
+To save a report, run the standalone comparison from the repository root.
 
 ```bash
 cd app
@@ -106,7 +139,7 @@ select profiles for both testnet and normal backtests.
 
 ## Spot testnet
 
-Option 3 uses public spot candles and a Binance spot testnet broker
+Choose **1 → 2** for public spot candles and a Binance spot testnet broker
 (`API_SPOT` and `API_SPOT_SECRET`). Adaptive strategies request at least
 405 closed candles so that 206 remain after EMA warmup. Spot trading uses
 one symbol and a separate cash balance. Use a dedicated account and symbol.
@@ -117,7 +150,7 @@ and orders before restarting. A stop-limit order can remain unfilled.
 
 ## Futures testnet workers
 
-CLI option 1 uses Binance USD-M Futures Testnet with one-way position mode,
+Choose **1 → 1** for Binance USD-M Futures Testnet with one-way position mode,
 `API_KEY_TEST` and `API_SECRET_TEST`. The default `SYMBOL: XRPUSDT` starts one
 worker. To run multiple futures workers, add a list to
 `app/config/user.yaml` as follows.
@@ -126,7 +159,7 @@ worker. To run multiple futures workers, add a list to
 SYMBOL: [XRPUSDT, BTCUSDT]
 ```
 
-Only option 1 uses the full list. Spot and backtests use the first entry.
+Only futures testnet uses the full list. Spot and backtests use the first entry.
 The bundled historical files require XRPUSDT first.
 
 Each worker has its own strategy, data client, broker, risk manager and trade

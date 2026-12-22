@@ -61,6 +61,20 @@ class Settings:
         data["SYMBOL"] = self.SYMBOL[0] if len(self.SYMBOL) == 1 else list(self.SYMBOL)
         return data
 
+    def changes_from(self, previous: "Settings") -> dict:
+        """Return the individual fields changed since the previous snapshot."""
+        before = previous.to_dict()
+        diff = {}
+        for key, value in self.to_dict().items():
+            if isinstance(value, dict):
+                value = {k: v for k, v in value.items() if v != before[key][k]}
+                if not value:
+                    continue
+            elif value == before[key]:
+                continue
+            diff[key] = value
+        return diff
+
     def with_overrides(self, changes: dict) -> "Settings":
         """Merge section keys, replacing lists such as SYMBOL in full."""
         if not isinstance(changes, dict):
@@ -146,16 +160,7 @@ class SettingsManager:
         """Persist only differences from defaults. Never inherit session overrides."""
         factory = self.defaults()
         settings = self._saved(factory).with_overrides(changes)
-        defaults = factory.to_dict()
-        diff = {}
-        for key, value in settings.to_dict().items():
-            if isinstance(value, dict):
-                value = {k: v for k, v in value.items() if v != defaults[key][k]}
-                if not value:
-                    continue
-            elif value == defaults[key]:
-                continue
-            diff[key] = value
+        diff = settings.changes_from(factory)
 
         file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.user_path.parent,
                                   prefix=".user.yaml.", delete=False)

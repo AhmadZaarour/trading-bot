@@ -128,9 +128,10 @@ class SettingsTests(unittest.TestCase):
 
     def test_invalid_mode_fails_before_clients(self):
         with patch("main.SpotBroker") as spot, patch("main.EngineThreader") as futures:
-            for choice, lookback in (("1", 1500), ("1", 206), ("3", 1000)):
-                with patch("builtins.input", return_value=choice), self.assertRaisesRegex(SettingsError, "LOOKBACK"):
+            for choice, lookback in (("1", 1500), ("1", 206), ("2", 1000)):
+                with patch("builtins.input", side_effect=["1", choice, "0", "0"]), patch("builtins.print") as output:
                     main.main(self.manager.load({"LOOKBACK": lookback}))
+                    self.assertIn("LOOKBACK", str(output.call_args_list))
             spot.assert_not_called()
             futures.assert_not_called()
         for changes in ({"SYMBOL": "BTCUSDT"}, {"INTERVAL": "15m"}, {"BACKTEST": {"LIMIT": 10}}):
@@ -141,9 +142,9 @@ class SettingsTests(unittest.TestCase):
 
     def test_both_cli_backtests_honor_saved_balance(self):
         self.manager.save({"BACKTEST": {"INITIAL_BALANCE": 2345}})
+        choices = ["2", "1", "1", "2", "2", "1", "0"]  # Futures backtest, spot backtest, exit.
         with patch("main.SettingsManager", return_value=self.manager), \
-                patch("builtins.input", side_effect=["2", "4"]), patch.object(Backtester, "run", autospec=True) as run:
-            main.main()
+                patch("builtins.input", side_effect=choices), patch.object(Backtester, "run", autospec=True) as run:
             main.main()
         self.assertEqual([call.args[0].balance for call in run.call_args_list], [2345, 2345])
 

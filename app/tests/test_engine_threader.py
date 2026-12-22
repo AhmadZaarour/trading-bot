@@ -160,7 +160,7 @@ class ThreaderTests(unittest.TestCase):
                 signal.getsignal(sig)(sig, None)
                 self.assertTrue(supervisor.stop_event.is_set())
 
-        with patch("builtins.input", return_value="1"), \
+        with patch("builtins.input", side_effect=["1", "1", "1"]), \
                 patch.object(EngineThreader, "run", autospec=True, side_effect=interrupt) as run:
             main.main(Settings.from_dict(self.config))
         run.assert_called_once()
@@ -175,7 +175,7 @@ class ThreaderTests(unittest.TestCase):
             return pd.DataFrame()
 
         self.providers[0].latest_df.side_effect = interrupt
-        with patch("builtins.input", return_value="1"):
+        with patch("builtins.input", side_effect=["1", "1", "1"]):
             main.main(Settings.from_dict(self.config))
         self.broker_factory.assert_called_once_with(testnet=True)
         self.providers[0].latest_df.assert_called_once_with("XRPUSDT", "1h", 251)

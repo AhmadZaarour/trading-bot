@@ -125,11 +125,11 @@ class BacktestTests(unittest.TestCase):
             self.assertEqual(self.make_tester([FLAT, FLAT], spot=spot).simulate()[0], [])
 
     def test_offline_modes_do_not_construct_exchange_clients(self):
+        choices = ["2", "1", "1", "2", "2", "1", "0"]  # Futures backtest, spot backtest, exit.
         with patch("engine.broker.Client") as futures, patch("engine.spot_broker.Client") as spot, \
-                patch("engine.data.Client") as data, patch("builtins.input", side_effect=["2", "4"]), \
+                patch("engine.data.Client") as data, patch("builtins.input", side_effect=choices), \
                 patch.object(Backtester, "run", autospec=True) as run:
             settings = SettingsManager().defaults()
-            main.main(settings)
             main.main(settings)
         self.assertEqual([call.args[0].market for call in run.call_args_list], ["Futures", "Spot"])
         futures.assert_not_called()

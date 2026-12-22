@@ -4,7 +4,8 @@ import logging
 import threading
 from contextlib import ExitStack
 
-from config.validation import configured_symbols
+from config.settings import Settings
+from config.validation import configured_symbols as configured_symbols  # Public compatibility import
 from engine.broker import BinanceFuturesBroker
 from engine.data import BinanceDataProvider
 from engine.engine import Engine
@@ -20,17 +21,23 @@ class EngineThreader(threading.Thread):
 
     def __init__(self, config, strategy_factory):
         super().__init__(name="futures-supervisor")
-        self.symbols = configured_symbols(config["SYMBOL"])
+        settings = Settings.from_dict(config)
+        self.symbols = settings.SYMBOL
+        self.plan = settings.validated_worker_plan()
         if not callable(strategy_factory):
             raise TypeError("Pass a strategy factory, e.g. SimpleStrategy")
-        self.strategy_factory = strategy_factory
+        # Keep injected factories for unassigned workers and build a fresh instance per symbol.
+        overrides = dict(settings.futures_workers)
+        self.factories = {
+            symbol: worker.factory if symbol in overrides and overrides[symbol].profile else strategy_factory
+            for symbol, worker in self.plan.items()
+        }
         risk = config["RISK"]
-        self.portfolio = Portfolio(risk)
+        self.portfolio = Portfolio(risk, risk_by_symbol={
+            symbol: worker.risk_per_trade for symbol, worker in self.plan.items()
+        })
         self.settings = dict(
-            interval=config["INTERVAL"],
-            lookback=config["LOOKBACK"],
             max_leverage=risk["MAX_LEVERAGE"],
-            risk_per_trade=risk["RISK_PER_TRADE"],
             max_bars_per_trade=risk["MAX_BARS_PER_TRADE"],
             pol_seconds=config["POLL_SECONDS"],
         )
@@ -53,9 +60,11 @@ class EngineThreader(threading.Thread):
         broker.check_entry(symbol)
         data = BinanceDataProvider(testnet=True)
         resources.callback(data.client.close_connection)
+        worker = self.plan[symbol]
         return Engine(
             data=data, broker=broker, risk=RiskManager(broker),
-            strategy=self.strategy_factory(), symbol=symbol,
+            strategy=self.factories[symbol](), symbol=symbol,
+            interval=worker.interval, lookback=worker.lookback, risk_per_trade=worker.risk_per_trade,
             stop_event=self.stop_event, portfolio=self.portfolio, **self.settings,
         )
 

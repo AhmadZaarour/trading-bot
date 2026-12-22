@@ -1,18 +1,19 @@
 """Edit validated snapshots without writing temporary run overrides to disk."""
 
-from decimal import Decimal
-
-from cli.prompts import choose, confirm
+from cli.prompts import choose, confirm, percent, percentage_points
+from cli.strategy_menu import describe, strategy_menu
+from cli.worker_menu import show_workers, worker_menu
 from config.settings import INTERVALS, Settings, SettingsError, SettingsManager
-from strategy.profiles import PROFILES
 
 
-def percent(text):
-    return float(Decimal(text.removesuffix("%")) / 100)
+def optional_date(text):
+    return None if text.lower() == "all" else text
 
 
-def percentage_points(value):
-    return format((Decimal(str(value)) * 100).normalize(), "f")
+def yes_no(text):
+    if text.lower() not in ("yes", "no", "y", "n"):
+        raise ValueError("Enter y or n")
+    return text.lower() in ("y", "yes")
 
 
 def limit(text):
@@ -41,6 +42,12 @@ BACKTEST = (
     ("MIN_QTY", "Minimum quantity", float),
     ("MIN_NOTIONAL", "Minimum order (USDT)", float),
     ("TICK_SIZE", "Price tick", float),
+    ("START", "Start UTC (YYYY-MM-DD or all)", optional_date),
+    ("END", "End excluded (YYYY-MM-DD or all)", optional_date),
+    ("VALIDATION_START", "Validation from (YYYY-MM-DD)", str),
+    ("HOLDOUT_START", "Holdout from (YYYY-MM-DD)", str),
+    ("COMPARISON_MARKET", "Compare (both/futures/spot)", str.lower),
+    ("SAVE_RESULTS", "Save experiments (y/n)", yes_no),
 )
 
 
@@ -62,6 +69,18 @@ def show_changes(settings, changes):
         print("  Interval", settings.INTERVAL)
     for market, name in changes.get("strategy", {}).items():
         print(f"  {market.title()} strategy  {name}")
+    for name, record in changes.get("custom_profiles", {}).items():
+        detail = describe(dict(settings.custom_profiles)[name]) if record else "remove"
+        print(f"  {name}  {detail}")
+    for symbol, spec in changes.get("futures_workers", {}).items():
+        print(f"  {symbol} futures worker")
+        if spec is None:
+            print("    Clear overrides")
+        else:
+            for key, value in spec.items():
+                if key == "risk_per_trade" and value is not None:
+                    value = f"{percentage_points(value)}%"
+                print(f"    {key}  {value if value is not None else 'inherit'}")
     for section, fields in (("RISK", RISK), ("BACKTEST", BACKTEST), (None, ENGINE)):
         values = getattr(settings, section) if section else settings
         keys = changes.get(section, {}) if section else changes
@@ -75,6 +94,9 @@ def show_settings(settings):
     print("Interval ", settings.INTERVAL)
     print("Futures  ", settings.strategy.futures)
     print("Spot     ", settings.strategy.spot)
+    for name, profile in settings.custom_profiles:
+        print(f"  {name}  {describe(profile)}")
+    show_workers(settings)
     for title, values, fields in (("Risk", settings.RISK, RISK), ("Engine", settings, ENGINE),
                                   ("Backtest", settings.BACKTEST, BACKTEST)):
         print(f"\n{title}")
@@ -110,22 +132,9 @@ class Editor:
             try:
                 change = {key: parse(raw)}
             except (ValueError, ArithmeticError):
-                print("Unchanged. Enter a valid number in the displayed units.")
+                print("Unchanged. Enter y or n." if parse is yes_no else "Unchanged. Enter a valid number in the displayed units.")
                 continue
             self.change({section: change} if section else change)
-
-    def strategies(self):
-        markets = list(PROFILES)
-        while True:
-            labels = [f"{m.title()}   {getattr(self.current.strategy, m)}" for m in markets]
-            choice = choose("Strategy profiles", labels)
-            if not choice:
-                return
-            market = markets[choice - 1]
-            profiles = list(PROFILES[market])
-            selected = choose(f"{market.title()} profile", profiles)
-            if selected:
-                self.change({"strategy": {market: profiles[selected - 1]}})
 
     def save(self):
         changes = self.current.changes_from(self.baseline)
@@ -146,7 +155,7 @@ class Editor:
                 f"Symbols           {', '.join(self.current.SYMBOL)}",
                 "Risk management", "Engine settings", "Backtest settings",
                 "Strategy defaults", "Save menu edits", "Reset to factory defaults",
-                "Discard unsaved edits",
+                "Discard unsaved edits", "Futures testnet workers",
             ])
             if choice == 0:
                 return
@@ -167,7 +176,7 @@ class Editor:
             elif choice == 5:
                 self.edit_fields("Backtest settings", "BACKTEST", BACKTEST)
             elif choice == 6:
-                self.strategies()
+                strategy_menu(self)
             elif choice == 7:
                 try:
                     self.save()
@@ -181,3 +190,5 @@ class Editor:
                     print(f"Reset failed. {exc}")
             elif choice == 9 and self.dirty and confirm("Discard all unsaved menu edits?"):
                 self.current = self.baseline
+            elif choice == 10:
+                worker_menu(self)

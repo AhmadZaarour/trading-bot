@@ -1,5 +1,15 @@
 """Terminal prompts shared by the menus."""
 
+from decimal import Decimal
+
+
+def percent(text):
+    return float(Decimal(text.removesuffix("%")) / 100)
+
+
+def percentage_points(value):
+    return format((Decimal(str(value)) * 100).normalize(), "f")
+
 
 def choose(title, options, back="Back") -> int:
     print(f"\n=== {title} ===")

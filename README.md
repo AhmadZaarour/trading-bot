@@ -11,10 +11,12 @@ From the repository root, run `python app/main.py`. The main menu offers these a
 | 1 | Start Binance testnet trading on futures or spot |
 | 2 | Run an offline futures or spot backtest |
 | 3 | Compare all strategy profiles offline and display the report |
-| 4 | Choose an existing profile for each market |
+| 4 | Select profiles and edit strategy parameters |
 | 5 | Edit settings, save preferences, reset defaults or discard edits |
 | 6 | Download three years of historical candles to a new CSV |
 | 7 | View the current configuration |
+| 8 | Reopen a locally saved experiment report |
+| 9 | Research offline strategy selection by market regime |
 | 0 | Exit, or go back within a submenu |
 
 For a first offline run, choose **2 → 1 → 1** for a futures backtest or
@@ -93,6 +95,38 @@ per fill). These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
 
+## Backtest windows and saved experiments
+
+Open **5 → 5** to edit backtest settings. Enter UTC dates as `YYYY-MM-DD`.
+The start includes that day's first candle and the end excludes that day.
+Enter `all` to clear either boundary. The simulator applies `LIMIT` to recent
+closed candles first, retains available pre-start history for indicators, and
+starts each evaluation flat. The final included candle closes remaining trades.
+
+For comparisons, set `COMPARISON_MARKET` to `both`, `futures` or `spot`.
+Training must precede validation, which must precede the holdout. Allow enough
+history in all three periods for indicator warmup and the requested lookback.
+These settings illustrate a complete study window.
+
+```yaml
+BACKTEST:
+  START: "2023-03-01"
+  VALIDATION_START: "2024-11-01"
+  HOLDOUT_START: "2025-07-01"
+  END: "2026-01-01"
+  COMPARISON_MARKET: both
+  SAVE_RESULTS: true
+```
+
+Saving is off by default. Enable **5 → 5 → 14** or pass `--save-results` to
+the standalone comparison. Every saved run creates a new timestamped folder
+in the Git-ignored `experiments/` directory. Main menu **8** displays its
+report. The folder contains the effective offline settings, profile parameters,
+dataset SHA-256 digests, numerical results and Markdown report. Single-market
+backtests also include `trades.csv` and `equity.csv`. The first equity row
+holds starting capital. Subsequent rows mark equity at the close of the
+candle identified by its UTC opening time. No exchange credentials are stored.
+
 ## Download historical candles
 
 Main menu option **6** uses the first configured symbol and current interval.
@@ -105,9 +139,46 @@ to download three years of hourly XRPUSDT candles. Both accept `--symbol`,
 `spot_3y.csv` in the current directory. Run from the repository root to
 keep downloads separate from the bundled backtest files.
 
+## Strategy profiles
+
+Choose **4** in the main menu. Select a futures or spot profile with **1** or
+**2**, then inspect and edit its parameters with **3** or **4**. You can copy
+any built-in profile to a new name. Editing an existing custom profile offers
+both update and copy. Updating a profile affects every use of that name.
+Cancel drops the draft. Use **5 → 7** from the main menu to persist changes.
+To remove a custom profile, first switch away from it, then use **4 → 5**.
+
+Custom names start with a lowercase letter and allow up to 40 lowercase
+letters, digits and underscores. Built-in names are reserved. The same
+settings work in a YAML file passed to `--overrides` or `--save-settings`.
+
+```yaml
+custom_profiles:
+  trend:
+    strategy: adaptive_futures
+    parameters: {score_min: 0.72, allow_range: false}
+  quiet:
+    strategy: adaptive_spot
+    parameters: {vol_mult: 1.4, require_trend: false}
+strategy: {futures: trend, spot: quiet}
+```
+
+| Implementation | Available parameters |
+|---|---|
+| `simple` (futures) | `corrected` |
+| `adaptive_futures` | `min_rr`, `adx_min`, `vol_mult`, `score_min`, `allow_range` |
+| `adaptive_spot` | `min_rr`, `adx_min`, `vol_mult`, `require_above_ema200`, `require_trend` |
+
+Reward/risk and volume multipliers must be positive. ADX ranges from 0 to 100
+and the futures score ranges from 0 to 0.95. Each named record replaces the
+previous definition in full. Omitted parameters use constructor defaults.
+The editor saves all parameters for reproducibility. A YAML value of `null`
+removes a named record. The comparison includes custom profiles alongside
+the nine built-ins and records their parameters in the report.
+
 ## Strategy comparison
 
-Main menu option **3** compares all profiles using the current session settings.
+Main menu option **3** compares all profiles for the selected markets using the current session settings.
 To save a report, run the standalone comparison from the repository root.
 
 ```bash
@@ -137,6 +208,35 @@ select profiles for both testnet and normal backtests.
 | Futures | `adaptive_60`, `adaptive_70`, `adaptive_80` | Adaptive futures strategy with minimum scores 0.60, 0.70 or 0.80 |
 | Spot | `volume_10`, `volume_12` (default), `volume_15`, `volume_18` | Adaptive spot strategy requiring 1.0, 1.2, 1.5 or 1.8 times the 20-bar mean volume |
 
+## Offline strategy selection research
+
+Use main menu **9**, or run the study from `app/`.
+
+```bash
+python -m backtest.regimes --workers 2 --save-results --output ../REGIME_RESULTS.md
+```
+
+The study uses the same markets, profiles, costs and date boundaries as the
+strategy comparison. It tests the original baseline, one fixed profile chosen
+by the existing ranking, and a selector that can switch profiles at signal
+time. Neither selector writes trading preferences or places orders.
+
+At each signal close the selector checks volatility against the prior 168
+hourly bars, then uses ADX and EMA direction to classify the remaining bars.
+Profiles are scored on filled trades grouped by the signal's regime. Training
+and validation each start flat. The selector skips a regime unless one profile
+has at least ten training trades and five validation trades with a positive
+mean net return in both periods. These thresholds are research assumptions.
+Both selections are frozen before holdout evaluation, including the repeat
+at double costs. Existing trades keep their original exits.
+
+[Read the study and selection rules](REGIME_RESULTS.md). On the bundled data,
+no futures regime qualified. The only qualifying spot regime produced four
+holdout trades and lost 7.56%, while the original spot profile gained 10.00%.
+These retrospective results do not support enabling automatic switching in
+testnet. The data covers one pair, and the holdout dates were previously
+examined. A fresh out-of-sample evaluation would be needed before deployment.
+
 ## Spot testnet
 
 Choose **1 → 2** for public spot candles and a Binance spot testnet broker
@@ -152,15 +252,34 @@ and orders before restarting. A stop-limit order can remain unfilled.
 
 Choose **1 → 1** for Binance USD-M Futures Testnet with one-way position mode,
 `API_KEY_TEST` and `API_SECRET_TEST`. The default `SYMBOL: XRPUSDT` starts one
-worker. To run multiple futures workers, add a list to
-`app/config/user.yaml` as follows.
+worker. In Settings, choose **2** to enter a comma-separated symbol list.
+Then choose **10** to assign each worker a futures profile, candle interval
+and risk per trade. The review screen shows each effective assignment and
+lookback before any exchange connection. Save with **7** in Settings.
+
+For example, the following YAML gives XRPUSDT the global settings and
+assigns BTCUSDT the `adaptive_80` profile, four-hour candles and 0.5% risk.
 
 ```yaml
 SYMBOL: [XRPUSDT, BTCUSDT]
+futures_workers:
+  BTCUSDT:
+    profile: adaptive_80
+    interval: 4h
+    risk_per_trade: 0.005
 ```
 
-Only futures testnet uses the full list. Spot and backtests use the first entry.
-The bundled historical files require XRPUSDT first.
+Each field inherits its global value unless overridden. Worker risk must be
+positive and cannot exceed `RISK.RISK_PER_TRADE`. Both the engine and the
+shared portfolio use the worker's limit. YAML overlays merge fields by
+symbol. Set a field to `null` to inherit its default, or set the whole
+symbol record to `null` to clear its overrides. Clear references before
+removing a configured symbol or deleting an assigned profile.
+
+Worker overrides apply only to futures testnet. Spot and offline runs use
+the first symbol and their market defaults. The bundled historical files
+require XRPUSDT first and a global interval of `1h`. To backtest an assigned
+profile on that dataset, select it as the futures default in the session.
 
 Each worker has its own strategy, data client, broker, risk manager and trade
 state. Workers in the same supervisor share a portfolio. The defaults under

@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 import signal
 
+from backtest.experiments import save_backtest
 from backtest.offline import HistoricalData, SimulationBroker
 from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
@@ -31,7 +32,10 @@ def main(settings: Settings | None = None, manager: SettingsManager | None = Non
         market, backtest, config = request
         if not backtest:
             return run_testnet(market, config)
-        run_backtest(market, config)
+        try:
+            run_backtest(market, config)
+        except (OSError, ValueError) as exc:
+            print(f"Backtest or export failed. {exc}")
 
 
 def run_backtest(market, config):
@@ -42,7 +46,10 @@ def run_backtest(market, config):
         tester = Backtester(RiskManager(broker), broker, strategy, data, config)
     else:
         tester = SpotBacktester(broker, strategy, data, config)
-    return tester.run()
+    result = tester.run()
+    if config["BACKTEST"].get("SAVE_RESULTS"):
+        save_backtest(config, market, tester)
+    return result
 
 
 def run_testnet(market, config):

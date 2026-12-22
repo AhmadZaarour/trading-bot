@@ -15,10 +15,21 @@ strategy:
   futures: simple
   spot: volume_12
 
+# Named strategy configurations can be added in user.yaml.
+custom_profiles: {}
+# Futures testnet only. Keys must appear in SYMBOL.
+futures_workers: {}
+
 # Offline simulation assumptions for the bundled XRPUSDT candles.
 BACKTEST:
   INITIAL_BALANCE: 1000
   LIMIT: null  # Use all available candles.
+  START: null  # Inclusive UTC date.
+  END: null    # Exclusive UTC date.
+  VALIDATION_START: "2024-11-01"
+  HOLDOUT_START: "2025-07-01"
+  COMPARISON_MARKET: both
+  SAVE_RESULTS: false
   TAKER_FEE: 0.0004
   SLIPPAGE_BPS: 5
   STEP_SIZE: 0.1

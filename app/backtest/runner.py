@@ -31,6 +31,8 @@ class Backtester:
         self.interval = config["INTERVAL"]
         self.lookback = config["LOOKBACK"]
         self.limit = settings.get("LIMIT")
+        self.start = settings.get("START")
+        self.end = settings.get("END")
         self.slippage_bps = float(settings.get("SLIPPAGE_BPS", 5))
         self.taker_fee = float(settings.get("TAKER_FEE", 0.0004))
         self.slippage_pct = self.slippage_bps / 10000
@@ -49,6 +51,7 @@ class Backtester:
         self.balance = self.initial_balance
         self.equity_curve = [self.balance]
         self.trades = []
+        self.bar_times = pd.DatetimeIndex([])
 
     def simulate(self, *, start=None, end=None, verbose=True):
         self._reset()
@@ -57,7 +60,8 @@ class Backtester:
         # flat with fresh capital and never see candles at or beyond end.
         if end is not None:
             df = df.loc[df.index < pd.Timestamp(end)]
-        if df.empty:
+        if df.empty or (end is not None and len(df) < 28):
+            # ADX requires two 14-bar windows before it can be calculated.
             return self.trades, self.equity_curve
         df = add_indicators(df)
         first = self.lookback
@@ -65,6 +69,7 @@ class Backtester:
             first = max(first, df.index.searchsorted(pd.Timestamp(start)))
         if len(df) <= first:
             return self.trades, self.equity_curve
+        self.bar_times = df.index[first:]
         if verbose:
             print(f"{self.market} {self.symbol} {self.interval}: "
                   f"{df.index[first]} to {df.index[-1]} ({len(df) - first} bars)")
@@ -161,7 +166,9 @@ class Backtester:
     # ------------------------- Reporting -------------------------
 
     def run(self):
-        trades, equity_curve = self.simulate()
+        trades, equity_curve = self.simulate(start=self.start, end=self.end)
+        if len(equity_curve) < 3:
+            raise ValueError("Need at least two bars after warmup. Check START, END, LIMIT and LOOKBACK.")
 
         if not trades:
             print("No trades executed.")

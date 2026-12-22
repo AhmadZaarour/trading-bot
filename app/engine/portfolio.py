@@ -14,7 +14,7 @@ class Exposure:
 
 
 class Portfolio:
-    def __init__(self, settings, *, fee=0.0004, slippage=0.0005):
+    def __init__(self, settings, *, risk_by_symbol=None, fee=0.0004, slippage=0.0005):
         self.max_positions = settings.get("MAX_POSITIONS", 2)
         self.max_risk = settings.get("MAX_PORTFOLIO_RISK", 0.04)
         self.max_margin = settings.get("MAX_MARGIN_FRACTION", 0.50)
@@ -28,6 +28,10 @@ class Portfolio:
             raise ValueError("MAX_LEVERAGE must be a positive integer")
         if not (0 < self.per_trade <= self.max_risk <= 1 and 0 < self.max_margin <= 1):
             raise ValueError("Invalid per-trade, portfolio risk or margin fraction")
+        self._risk_by_symbol = dict(risk_by_symbol or {})
+        for symbol, fraction in self._risk_by_symbol.items():
+            if type(fraction) not in (int, float) or not 0 < fraction <= self.per_trade:
+                raise ValueError(f"Invalid risk limit for {symbol}")
         self._lock = Lock()
         self._held = {}
 
@@ -54,7 +58,8 @@ class Portfolio:
                 return 0.0
             used_risk = sum(x.risk for x in self._held.values())
             used_margin = sum(x.margin for x in self._held.values())
-            risk_left = min(equity * self.per_trade, equity * self.max_risk - used_risk)
+            per_trade = self._risk_by_symbol.get(symbol, self.per_trade)
+            risk_left = min(equity * per_trade, equity * self.max_risk - used_risk)
             # Also debit local reservations against free collateral. Conservative
             # when Binance has already reflected a fill in availableBalance.
             margin_left = min(available, equity * self.max_margin) - used_margin

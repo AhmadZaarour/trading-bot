@@ -27,6 +27,10 @@ class Profile:
     def market(self):
         return STRATEGIES[self.strategy][0]
 
+    @property
+    def min_raw_candles(self):
+        return getattr(STRATEGIES[self.strategy][1], "min_raw_candles", 0)
+
     def __call__(self):
         return STRATEGIES[self.strategy][1](**dict(self.parameters))
 

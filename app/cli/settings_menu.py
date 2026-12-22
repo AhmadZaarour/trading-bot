@@ -1,18 +1,9 @@
 """Edit validated snapshots without writing temporary run overrides to disk."""
 
-from decimal import Decimal
-
-from cli.prompts import choose, confirm
-from config.settings import INTERVALS, Settings, SettingsError, SettingsManager
+from cli.prompts import choose, confirm, percent, percentage_points
 from cli.strategy_menu import describe, strategy_menu
-
-
-def percent(text):
-    return float(Decimal(text.removesuffix("%")) / 100)
-
-
-def percentage_points(value):
-    return format((Decimal(str(value)) * 100).normalize(), "f")
+from cli.worker_menu import show_workers, worker_menu
+from config.settings import INTERVALS, Settings, SettingsError, SettingsManager
 
 
 def limit(text):
@@ -65,6 +56,15 @@ def show_changes(settings, changes):
     for name, record in changes.get("custom_profiles", {}).items():
         detail = describe(dict(settings.custom_profiles)[name]) if record else "remove"
         print(f"  {name}  {detail}")
+    for symbol, spec in changes.get("futures_workers", {}).items():
+        print(f"  {symbol} futures worker")
+        if spec is None:
+            print("    Clear overrides")
+        else:
+            for key, value in spec.items():
+                if key == "risk_per_trade" and value is not None:
+                    value = f"{percentage_points(value)}%"
+                print(f"    {key}  {value if value is not None else 'inherit'}")
     for section, fields in (("RISK", RISK), ("BACKTEST", BACKTEST), (None, ENGINE)):
         values = getattr(settings, section) if section else settings
         keys = changes.get(section, {}) if section else changes
@@ -80,6 +80,7 @@ def show_settings(settings):
     print("Spot     ", settings.strategy.spot)
     for name, profile in settings.custom_profiles:
         print(f"  {name}  {describe(profile)}")
+    show_workers(settings)
     for title, values, fields in (("Risk", settings.RISK, RISK), ("Engine", settings, ENGINE),
                                   ("Backtest", settings.BACKTEST, BACKTEST)):
         print(f"\n{title}")
@@ -138,7 +139,7 @@ class Editor:
                 f"Symbols           {', '.join(self.current.SYMBOL)}",
                 "Risk management", "Engine settings", "Backtest settings",
                 "Strategy defaults", "Save menu edits", "Reset to factory defaults",
-                "Discard unsaved edits",
+                "Discard unsaved edits", "Futures testnet workers",
             ])
             if choice == 0:
                 return
@@ -173,3 +174,5 @@ class Editor:
                     print(f"Reset failed. {exc}")
             elif choice == 9 and self.dirty and confirm("Discard all unsaved menu edits?"):
                 self.current = self.baseline
+            elif choice == 10:
+                worker_menu(self)

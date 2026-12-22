@@ -10,12 +10,11 @@ from config.validation import (
     BacktestSettings, RiskSettings, SettingsError, StrategySettings,
     configured_symbols, positive_int,
 )
+from config.workers import INTERVALS, FuturesWorker, WorkerOverride, merge_workers, resolve_workers, worker_changes
 from strategy.profiles import Profile, parse_profiles, registry
 
 
 CONFIG_DIR = Path(__file__).resolve().parent
-INTERVALS = ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h",
-             "8h", "12h", "1d", "3d", "1w", "1M")
 
 
 @dataclass(frozen=True)
@@ -30,6 +29,7 @@ class Settings:
     strategy: StrategySettings
     BACKTEST: BacktestSettings
     custom_profiles: tuple[tuple[str, Profile], ...] = ()
+    futures_workers: tuple[tuple[str, WorkerOverride], ...] = ()
 
     @classmethod
     def from_dict(cls, values: dict) -> "Settings":
@@ -40,6 +40,8 @@ class Settings:
             data["custom_profiles"] = parse_profiles(data.get("custom_profiles", {}))
         except ValueError as exc:
             raise SettingsError(str(exc)) from exc
+        assignments = merge_workers({}, data.get("futures_workers", {}))
+        data["futures_workers"] = tuple((symbol, WorkerOverride(**values)) for symbol, values in assignments.items())
         data["SYMBOL"] = configured_symbols(data.get("SYMBOL"))
         for key, model in (("RISK", RiskSettings), ("strategy", StrategySettings),
                            ("BACKTEST", BacktestSettings)):
@@ -56,7 +58,8 @@ class Settings:
             raise SettingsError(f"Invalid settings: {exc}") from exc
 
     def __post_init__(self):
-        for market, profiles in registry(self.custom_profiles).items():
+        catalog = registry(self.custom_profiles)
+        for market, profiles in catalog.items():
             name = getattr(self.strategy, market)
             if not isinstance(name, str) or name not in profiles:
                 raise SettingsError(f"strategy.{market} must be one of {', '.join(profiles)}")
@@ -65,9 +68,25 @@ class Settings:
         if self.INTERVAL not in INTERVALS:
             raise SettingsError(f"INTERVAL must be one of {', '.join(INTERVALS)}")
 
+        resolve_workers(self, catalog["futures"])
+
+    def worker_plan(self) -> dict[str, FuturesWorker]:
+        return resolve_workers(self, registry(self.custom_profiles)["futures"])
+
+    def validated_worker_plan(self) -> dict[str, FuturesWorker]:
+        plan = self.worker_plan()
+        for symbol, worker in plan.items():
+            # Reserve one candle for the open bar. Simple needs eight after EMA-200 warmup.
+            if worker.lookback >= 1500:
+                raise SettingsError(f"{symbol} needs LOOKBACK below 1500 for futures testnet")
+            if worker.factory.strategy == "simple" and worker.lookback < 207:
+                raise SettingsError(f"{symbol} needs LOOKBACK of at least 207 for simple futures strategies")
+        return plan
+
     def to_dict(self) -> dict:
         """Return a detached copy compatible with existing dictionary consumers."""
         data = asdict(self)
+        data["futures_workers"] = {symbol: worker.to_dict() for symbol, worker in self.futures_workers}
         data["custom_profiles"] = {name: profile.to_dict() for name, profile in self.custom_profiles}
         data["SYMBOL"] = self.SYMBOL[0] if len(self.SYMBOL) == 1 else list(self.SYMBOL)
         return data
@@ -77,7 +96,11 @@ class Settings:
         before = previous.to_dict()
         diff = {}
         for key, value in self.to_dict().items():
-            if isinstance(value, dict):
+            if key == "futures_workers":
+                value = worker_changes(before[key], value)
+                if not value:
+                    continue
+            elif isinstance(value, dict):
                 removed = {k: None for k in before[key] if k not in value}
                 value = removed | {k: v for k, v in value.items() if v != before[key].get(k)}
                 if not value:
@@ -93,7 +116,9 @@ class Settings:
             raise SettingsError("Settings overrides must be a mapping")
         data = self.to_dict()
         for key, value in changes.items():
-            if key == "custom_profiles" and isinstance(value, dict):
+            if key == "futures_workers":
+                data[key] = merge_workers(data[key], value)
+            elif key == "custom_profiles" and isinstance(value, dict):
                 # Each named record is replaced in full. Null deletes one saved record.
                 for name, record in value.items():
                     if record is None:
@@ -109,17 +134,14 @@ class Settings:
     def for_testnet(self, market: str) -> dict:
         if market not in ("spot", "futures"):
             raise SettingsError("Expected spot or futures")
-        # Both clients request one additional candle that may still be open.
-        limit = 1000 if market == "spot" else 1500
-        if self.LOOKBACK >= limit:
-            raise SettingsError(f"LOOKBACK must be below {limit} for {market} testnet")
-        # Simple needs eight candles after EMA-200 warmup for its Fibonacci signal.
-        # Adaptive strategies already expand the request to their own minimum.
-        if market == "futures" and registry(self.custom_profiles)[market][self.strategy.futures].strategy == "simple" and self.LOOKBACK < 207:
-            raise SettingsError("LOOKBACK must be at least 207 for simple futures testnet strategies")
         data = self.to_dict()
         if market == "spot":
+            if self.LOOKBACK >= 1000:
+                raise SettingsError("LOOKBACK must be below 1000 for spot testnet")
             data["SYMBOL"] = self.SYMBOL[0]
+            data.pop("futures_workers")
+        else:
+            self.validated_worker_plan()
         return data
 
     def for_backtest(self) -> dict:
@@ -130,6 +152,7 @@ class Settings:
             raise SettingsError("BACKTEST.LIMIT must allow LOOKBACK plus at least 201 candles")
         data = self.to_dict()
         data["SYMBOL"] = self.SYMBOL[0]
+        data.pop("futures_workers")
         return data
 
 

@@ -189,15 +189,34 @@ and orders before restarting. A stop-limit order can remain unfilled.
 
 Choose **1 → 1** for Binance USD-M Futures Testnet with one-way position mode,
 `API_KEY_TEST` and `API_SECRET_TEST`. The default `SYMBOL: XRPUSDT` starts one
-worker. To run multiple futures workers, add a list to
-`app/config/user.yaml` as follows.
+worker. In Settings, choose **2** to enter a comma-separated symbol list.
+Then choose **10** to assign each worker a futures profile, candle interval
+and risk per trade. The review screen shows each effective assignment and
+lookback before any exchange connection. Save with **7** in Settings.
+
+For example, the following YAML gives XRPUSDT the global settings and
+assigns BTCUSDT the `adaptive_80` profile, four-hour candles and 0.5% risk.
 
 ```yaml
 SYMBOL: [XRPUSDT, BTCUSDT]
+futures_workers:
+  BTCUSDT:
+    profile: adaptive_80
+    interval: 4h
+    risk_per_trade: 0.005
 ```
 
-Only futures testnet uses the full list. Spot and backtests use the first entry.
-The bundled historical files require XRPUSDT first.
+Each field inherits its global value unless overridden. Worker risk must be
+positive and cannot exceed `RISK.RISK_PER_TRADE`. Both the engine and the
+shared portfolio use the worker's limit. YAML overlays merge fields by
+symbol. Set a field to `null` to inherit its default, or set the whole
+symbol record to `null` to clear its overrides. Clear references before
+removing a configured symbol or deleting an assigned profile.
+
+Worker overrides apply only to futures testnet. Spot and offline runs use
+the first symbol and their market defaults. The bundled historical files
+require XRPUSDT first and a global interval of `1h`. To backtest an assigned
+profile on that dataset, select it as the futures default in the session.
 
 Each worker has its own strategy, data client, broker, risk manager and trade
 state. Workers in the same supervisor share a portfolio. The defaults under

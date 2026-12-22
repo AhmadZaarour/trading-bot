@@ -17,6 +17,8 @@ strategy:
 
 # Named strategy configurations can be added in user.yaml.
 custom_profiles: {}
+# Futures testnet only. Keys must appear in SYMBOL.
+futures_workers: {}
 
 # Offline simulation assumptions for the bundled XRPUSDT candles.
 BACKTEST:

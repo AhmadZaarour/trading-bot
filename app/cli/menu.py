@@ -6,9 +6,10 @@ from binance.exceptions import BinanceAPIException, BinanceRequestException
 from requests.exceptions import RequestException
 
 from backtest.optimize import run_comparison
-from cli.prompts import choose, confirm
-from cli.settings_menu import Editor, percentage_points, show_settings
+from cli.prompts import choose, confirm, percentage_points
+from cli.settings_menu import Editor, show_settings
 from cli.strategy_menu import describe, strategy_menu
+from cli.worker_menu import show_workers
 from config.settings import SettingsError
 from past_data.download import fetch_history
 from strategy.profiles import strategy_factory
@@ -35,16 +36,17 @@ def review_run(editor, market, backtest):
         symbols = config["SYMBOL"]
         mode = "Offline backtest" if backtest else "Binance TESTNET"
         print(f"\n=== {mode} · {market.title()} ===")
-        print("Symbols       ", ", ".join(symbols) if isinstance(symbols, list) else symbols)
-        print("Strategy      ", config["strategy"][market])
-        factory = strategy_factory(config, market)
-        print("Parameters    ", describe(factory))
-        lookback = settings.LOOKBACK
-        if not backtest:
-            strategy = factory()
-            lookback = max(lookback, getattr(type(strategy), "min_raw_candles", 0))
-        print(f"Interval       {settings.INTERVAL}   Lookback {lookback} candles")
-        print(f"Trade risk     {percentage_points(risk.RISK_PER_TRADE)}%   Hold up to {risk.MAX_BARS_PER_TRADE} bars")
+        if market == "futures" and not backtest:
+            show_workers(settings)
+        else:
+            print("Symbol        ", symbols)
+            print("Strategy      ", config["strategy"][market])
+            factory = strategy_factory(config, market)
+            print("Parameters    ", describe(factory))
+            lookback = settings.LOOKBACK if backtest else max(settings.LOOKBACK, factory.min_raw_candles)
+            print(f"Interval       {settings.INTERVAL}   Lookback {lookback} candles")
+            print(f"Trade risk     {percentage_points(risk.RISK_PER_TRADE)}%")
+        print(f"Holding limit  {risk.MAX_BARS_PER_TRADE} bars")
         if market == "futures":
             print(f"Leverage cap   {risk.MAX_LEVERAGE}x   Margin cap {percentage_points(risk.MAX_MARGIN_FRACTION)}%")
             positions = 1 if backtest else min(len(settings.SYMBOL), risk.MAX_POSITIONS)

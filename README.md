@@ -4,15 +4,73 @@ Crypto trading bot with live engines and backtesting strategies.
 
 ## Run the CLI
 
-From the repository root, run `python app/main.py`. Options 1 and 3 use Binance
-testnet brokers. Options 2 and 4 run offline without API keys.
+From the repository root, run `python app/main.py`. The main menu offers these actions.
+
+| Choice | Action |
+|---|---|
+| 1 | Start Binance testnet trading on futures or spot |
+| 2 | Run an offline futures or spot backtest |
+| 3 | Compare all strategy profiles offline and display the report |
+| 4 | Choose an existing profile for each market |
+| 5 | Edit settings, save preferences, reset defaults or discard edits |
+| 6 | Download three years of historical candles to a new CSV |
+| 7 | View the current configuration |
+| 0 | Exit, or go back within a submenu |
+
+For a first offline run, choose **2 → 1 → 1** for a futures backtest or
+**2 → 2 → 1** for spot. Both return to the menu. Each run shows the effective
+settings and offers Start, Edit settings or Cancel before creating clients.
+Testnet runs can place test orders and exit the CLI when the engine stops.
+
+## Settings
+
+Choose **5** to edit the interval, symbols, risk limits, engine settings,
+backtest assumptions or strategy defaults. Enter USDT pairs separated by
+commas. In fields marked `%`, enter `1.5` for 1.5% risk or `0.04` for a 0.04%
+fee. YAML uses fractions such as `0.015` and `0.0004`. Press Enter at a value
+prompt to cancel that field. Enter `all` for the full backtest candle history.
+
+Changes apply to the current session immediately. In Settings, **7** reviews
+and saves only fields edited in the menu, **8** removes saved preferences and
+clears session overrides, and **9** discards unsaved menu edits. Each asks
+for confirmation. You can use **4** on the main menu to select strategy
+profiles and then **5 → 7** to save them. A testnet run ends the session,
+so save any edits you want to keep before starting it.
+
+The CLI and strategy comparison load `app/config/default.yaml`, then local
+preferences from `app/config/user.yaml`, then any `--overrides` file. Each
+layer replaces individual keys within `RISK`, `strategy` and `BACKTEST`.
+A new `SYMBOL` list replaces the whole list. Settings stay fixed during a run.
+Git ignores the local preferences file. Keep API credentials in environment
+variables or the local `.env` file.
+
+For example, save the following as `experiment.yaml` in the repository root.
+
+```yaml
+strategy:
+  futures: adaptive_70
+BACKTEST:
+  INITIAL_BALANCE: 2500
+```
+
+| Command from the repository root | Effect |
+|---|---|
+| `python app/main.py --overrides experiment.yaml` | Open the usual menu with temporary settings. Choose option 2 for an offline futures backtest. |
+| `python app/main.py --save-settings experiment.yaml` | Merge the file into local preferences and exit. |
+| `python app/main.py --reset-settings` | Remove local preferences and exit. |
+
+Saving writes only differences from the defaults and replaces the file
+atomically. It rewrites YAML formatting and comments. Saved strategy and risk
+settings also apply to testnet runs. Unknown keys, duplicate YAML keys, invalid
+values and incompatible strategy names stop startup. The selected mode checks
+symbol, interval and candle constraints before opening exchange clients.
 
 ## Offline backtests
 
-- Option 2 defaults to `SimpleStrategy` on futures, with long and short positions.
-- Option 4 defaults to `AdaptiveSpotStrategy` on spot, with cash-funded longs only.
+- Futures backtests default to `SimpleStrategy` with long and short positions.
+- Spot backtests default to `AdaptiveSpotStrategy` with cash-funded longs only.
 
-Both start with 1,000 USDT and read the hourly XRPUSDT files in `app/past_data`.
+Both default to 1,000 USDT and read the hourly XRPUSDT files in `app/past_data`.
 The last downloaded candle is excluded because it may have been unfinished.
 Indicators warm up before the configured lookback. The spot file lacks the
 2023-03-24 13:00 UTC candle. The simulator warns about gaps and counts only
@@ -25,13 +83,21 @@ If both exits are touched after the open, the stop takes priority. Protective
 exits take precedence over time exits. Remaining trades close on the last
 simulated close. The equity curve includes starting equity and one mark per bar.
 
-`BACKTEST` in `app/config/default.yaml` sets simulated price and quantity steps,
+`BACKTEST.INITIAL_BALANCE` sets the starting USDT balance. `BACKTEST.LIMIT`
+defaults to `null` for the entire file. A positive limit uses the most recent
+closed candles and must leave room for warmup, lookback and a fill.
+
+`BACKTEST` also sets simulated price and quantity steps,
 minimum order sizes, taker fees (0.04% per fill) and slippage (5 basis points
 per fill). These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
 
 ## Download historical candles
+
+Main menu option **6** uses the first configured symbol and current interval.
+Choose a market and a new CSV path. The download leaves existing files intact
+and does not replace the data used by offline backtests.
 
 Run `python app/past_data/futures_data.py` or `python app/past_data/spot_data.py`
 to download three years of hourly XRPUSDT candles. Both accept `--symbol`,
@@ -41,12 +107,17 @@ keep downloads separate from the bundled backtest files.
 
 ## Strategy comparison
 
-Run the offline comparison from the repository root with the following commands.
+Main menu option **3** compares all profiles using the current session settings.
+To save a report, run the standalone comparison from the repository root.
 
 ```bash
 cd app
 python -m backtest.optimize --workers 2 --output ../STRATEGY_RESULTS.md
 ```
+
+The comparison also accepts `--overrides ../experiment.yaml`. Leave
+`BACKTEST.LIMIT` at `null` to retain all study periods. The study evaluates
+the registered profiles regardless of the configured strategy selection.
 
 [View the saved results](STRATEGY_RESULTS.md). Training and validation rank
 the profiles before the final period is run. The comparison uses the bundled
@@ -56,7 +127,7 @@ holdout, including a repeat at double costs. This command never edits the
 trading configuration. Every candidate lost money in the training period,
 and both selected candidates lost money on the holdout at double costs.
 
-Set `strategy.futures` and `strategy.spot` in `app/config/default.yaml` to
+Set `strategy.futures` and `strategy.spot` in `app/config/user.yaml` to
 select profiles for both testnet and normal backtests.
 
 | Market | Profile | Behavior |
@@ -68,7 +139,7 @@ select profiles for both testnet and normal backtests.
 
 ## Spot testnet
 
-Option 3 uses public spot candles and a Binance spot testnet broker
+Choose **1 → 2** for public spot candles and a Binance spot testnet broker
 (`API_SPOT` and `API_SPOT_SECRET`). Adaptive strategies request at least
 405 closed candles so that 206 remain after EMA warmup. Spot trading uses
 one symbol and a separate cash balance. Use a dedicated account and symbol.
@@ -79,16 +150,16 @@ and orders before restarting. A stop-limit order can remain unfilled.
 
 ## Futures testnet workers
 
-CLI option 1 uses Binance USD-M Futures Testnet with one-way position mode,
+Choose **1 → 1** for Binance USD-M Futures Testnet with one-way position mode,
 `API_KEY_TEST` and `API_SECRET_TEST`. The default `SYMBOL: XRPUSDT` starts one
-worker. To run multiple futures workers, replace that line in
-`app/config/default.yaml` with a list such as
+worker. To run multiple futures workers, add a list to
+`app/config/user.yaml` as follows.
 
 ```yaml
 SYMBOL: [XRPUSDT, BTCUSDT]
 ```
 
-Only option 1 uses the full list. Spot and backtests use the first entry.
+Only futures testnet uses the full list. Spot and backtests use the first entry.
 The bundled historical files require XRPUSDT first.
 
 Each worker has its own strategy, data client, broker, risk manager and trade

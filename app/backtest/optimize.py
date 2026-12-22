@@ -5,11 +5,11 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
-import yaml
 
 from backtest.offline import HistoricalData, SimulationBroker
 from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
+from config.settings import SettingsError, SettingsManager
 from engine.risk import RiskManager
 from strategy.profiles import DEFAULTS, PROFILES
 
@@ -80,10 +80,10 @@ def compare(config, run_jobs):
     return results, selected
 
 
-def report(results, selected):
+def report(results, selected, initial_balance):
     lines = ["# XRPUSDT hourly strategy comparison", "",
              f"Training ends before {VALIDATION}. Validation ends before {HOLDOUT}. "
-             "The holdout begins on that date. Each period starts flat with 1,000 USDT.",
+             f"The holdout begins on that date. Each period starts flat with {initial_balance:,} USDT.",
              "", "Cells show net return / maximum drawdown / closed trades. "
              "The last column repeats the holdout at twice the fees and slippage.",
              "", "The selection maximizes the lower of the training and validation "
@@ -107,16 +107,22 @@ def report(results, selected):
     return "\n".join(lines) + "\n"
 
 
+def run_comparison(config, workers=2):
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return report(*compare(config, pool.map), config["BACKTEST"]["INITIAL_BALANCE"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--overrides", type=Path, help="YAML settings for this run only")
     args = parser.parse_args()
-    config = yaml.safe_load((Path(__file__).resolve().parents[1] / "config/default.yaml").read_text())
-    if isinstance(config["SYMBOL"], list):
-        config["SYMBOL"] = config["SYMBOL"][0]
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        text = report(*compare(config, pool.map))
+    try:
+        config = SettingsManager().load(args.overrides).for_backtest()
+    except SettingsError as exc:
+        parser.error(str(exc))
+    text = run_comparison(config, args.workers)
     if args.output:
         args.output.write_text(text, encoding="utf-8")
     print(text)

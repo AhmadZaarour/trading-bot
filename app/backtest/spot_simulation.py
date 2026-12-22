@@ -6,7 +6,7 @@ class SpotBacktester(Backtester):
     market = "Spot"
     sides = ("long",)
 
-    def __init__(self, broker, strategy, data, config, initial_balance=1000):
+    def __init__(self, broker, strategy, data, config, initial_balance=None):
         super().__init__(None, broker, strategy, data, config, initial_balance)
 
     def _size_position(self, entry, sl, filters):

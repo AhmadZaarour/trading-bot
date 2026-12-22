@@ -1,30 +1,54 @@
+import argparse
 import logging
 from pathlib import Path
 import signal
 
-import yaml
-
 from backtest.offline import HistoricalData, SimulationBroker
 from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
+from cli.menu import next_run
+from cli.settings_menu import Editor
+from config.settings import Settings, SettingsError, SettingsManager, read_yaml
 from engine.data import SpotDataProvider
-from engine.engine_threader import EngineThreader, configured_symbols
+from engine.engine_threader import EngineThreader
 from engine.risk import RiskManager
 from engine.spot_broker import SpotBroker
 from engine.spot_engine import SpotEngine
 from strategy.profiles import strategy_factory
 
 
-def main():
-    with Path(__file__).with_name("config").joinpath("default.yaml").open() as file:
-        config = yaml.safe_load(file)
+def main(settings: Settings | None = None, manager: SettingsManager | None = None):
+    manager = manager or SettingsManager()
+    editor = Editor(manager, settings or manager.load())
+    while True:
+        try:
+            request = next_run(editor)
+        except (EOFError, KeyboardInterrupt):
+            print("\nLeaving the menu.")
+            return
+        if request is None:
+            return
+        market, backtest, config = request
+        if not backtest:
+            return run_testnet(market, config)
+        run_backtest(market, config)
 
-    choice = input("1 for futures testnet, 2 for futures backtest, 3 for spot testnet, 4 for spot backtest: ")
-    while choice not in ["1", "2", "3", "4"]:
-        choice = input("Invalid choice. Please enter 1, 2, 3, or 4: ")
 
-    if choice == "1":
-        supervisor = EngineThreader(config, strategy_factory(config, "futures"))
+def run_backtest(market, config):
+    strategy = strategy_factory(config, market)()
+    broker = SimulationBroker(config)
+    data = HistoricalData(market)
+    if market == "futures":
+        tester = Backtester(RiskManager(broker), broker, strategy, data, config)
+    else:
+        tester = SpotBacktester(broker, strategy, data, config)
+    return tester.run()
+
+
+def run_testnet(market, config):
+    factory = strategy_factory(config, market)
+    if market == "futures":
+        supervisor = EngineThreader(config, factory)
 
         # Request a cooperative stop even if interrupted during an exchange call.
         def request_stop(signum, frame):
@@ -38,20 +62,9 @@ def main():
                 signal.signal(sig, handler)
         return
 
-    # Spot and historical simulations still operate on a single symbol.
-    config["SYMBOL"] = configured_symbols(config["SYMBOL"])[0]
-    strategy = strategy_factory(config, "futures" if choice == "2" else "spot")()
-    if choice in ("2", "4"):
-        broker = SimulationBroker(config)
-        if choice == "2":
-            tester = Backtester(RiskManager(broker), broker, strategy, HistoricalData("futures"), config)
-        else:
-            tester = SpotBacktester(broker, strategy, HistoricalData("spot"), config)
-        return tester.run()
-
     broker = SpotBroker(testnet=True)
     spot_engine = SpotEngine(
-        SpotDataProvider(testnet=False), broker, strategy,
+        SpotDataProvider(testnet=False), broker, factory(),
         symbol=config["SYMBOL"],
         interval=config["INTERVAL"],
         lookback=config["LOOKBACK"],
@@ -62,6 +75,30 @@ def main():
     spot_engine.run()
 
 
+def cli(argv=None):
+    parser = argparse.ArgumentParser()
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument("--overrides", type=Path, help="YAML settings for this run only")
+    options.add_argument("--save-settings", type=Path, help="Merge YAML into saved preferences and exit")
+    options.add_argument("--reset-settings", action="store_true", help="Remove saved preferences and exit")
+    args = parser.parse_args(argv)
+    manager = SettingsManager()
+    try:
+        if args.save_settings:
+            manager.save(read_yaml(args.save_settings))
+            print(f"Saved preferences to {manager.user_path}")
+            return
+        if args.reset_settings:
+            manager.reset()
+            print("Restored default settings.")
+            return
+        settings = manager.load(args.overrides)
+    except (SettingsError, OSError) as exc:
+        parser.error(str(exc))
+
+    return main(settings, manager)
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    main()
+    cli()

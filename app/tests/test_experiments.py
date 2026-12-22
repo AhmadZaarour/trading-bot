@@ -24,7 +24,7 @@ class ExperimentTests(unittest.TestCase):
         storage = patch.object(experiments, "ROOT", self.root)
         storage.start()
         self.addCleanup(storage.stop)
-        self.settings = SettingsManager().defaults()
+        self.settings = SettingsManager().defaults().with_overrides({"BACKTEST": {"DATA_SOURCE": "bundled"}})
         self.window = {"START": "2025-08-01", "END": "2025-08-15", "SAVE_RESULTS": True}
 
     def test_dates_and_comparison_constraints(self):

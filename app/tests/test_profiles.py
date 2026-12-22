@@ -22,6 +22,9 @@ class ProfileTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        history = patch("past_data.store.ROOT", Path(temp.name) / "data")
+        history.start()
+        self.addCleanup(history.stop)
         self.manager = SettingsManager(Path(temp.name))
         copyfile(CONFIG_DIR / "default.yaml", self.manager.defaults_path)
 

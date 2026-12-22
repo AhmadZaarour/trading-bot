@@ -139,4 +139,4 @@ class BacktestTests(unittest.TestCase):
     def test_bundled_data_rejects_mislabeled_inputs(self):
         for symbol, interval in [("BTCUSDT", "1h"), ("XRPUSDT", "1d")]:
             with self.assertRaisesRegex(ValueError, "hourly XRPUSDT"):
-                HistoricalData("futures").latest_df(symbol, interval)
+                HistoricalData("futures", "bundled").latest_df(symbol, interval)

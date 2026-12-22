@@ -24,7 +24,7 @@ def sample(mean, count=40):
 
 class RegimeTests(unittest.TestCase):
     def setUp(self):
-        self.settings = SettingsManager().defaults()
+        self.settings = SettingsManager().defaults().with_overrides({"BACKTEST": {"DATA_SOURCE": "bundled"}})
 
     def test_only_prior_volatility_and_signal_bar_are_used(self):
         data = candles()

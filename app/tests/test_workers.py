@@ -32,6 +32,9 @@ class WorkerTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        history = patch("past_data.store.ROOT", Path(temp.name) / "data")
+        history.start()
+        self.addCleanup(history.stop)
         self.manager = SettingsManager(Path(temp.name))
         copyfile(SettingsManager().defaults_path, self.manager.defaults_path)
 

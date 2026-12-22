@@ -1,4 +1,4 @@
-# Futures testnet accepts a list, e.g. [XRPUSDT, BTCUSDT]. Other modes use the first.
+# Futures testnet and portfolio backtests accept a list, e.g. [XRPUSDT, BTCUSDT]. Other modes use the first.
 SYMBOL: XRPUSDT
 LOOKBACK: 250
 POLL_SECONDS: 30
@@ -17,10 +17,25 @@ strategy:
 
 # Named strategy configurations can be added in user.yaml.
 custom_profiles: {}
-# Futures testnet only. Keys must appear in SYMBOL.
+# Futures testnet and futures portfolio backtests. Keys must appear in SYMBOL.
 futures_workers: {}
 
-# Offline simulation assumptions for the bundled XRPUSDT candles.
+# Illustrative portfolio simulation assumptions, independent of live exchange rules.
+portfolio_filters:
+  futures:
+    BTCUSDT: {STEP_SIZE: 0.001, MIN_QTY: 0.001, MIN_NOTIONAL: 100, TICK_SIZE: 0.1}
+    ETHUSDT: {STEP_SIZE: 0.001, MIN_QTY: 0.001, MIN_NOTIONAL: 20, TICK_SIZE: 0.01}
+    SOLUSDT: {STEP_SIZE: 0.01, MIN_QTY: 0.01, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
+    XRPUSDT: {STEP_SIZE: 0.1, MIN_QTY: 0.1, MIN_NOTIONAL: 5, TICK_SIZE: 0.0001}
+    BNBUSDT: {STEP_SIZE: 0.01, MIN_QTY: 0.01, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
+  spot:
+    BTCUSDT: {STEP_SIZE: 0.00001, MIN_QTY: 0.00001, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
+    ETHUSDT: {STEP_SIZE: 0.0001, MIN_QTY: 0.0001, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
+    SOLUSDT: {STEP_SIZE: 0.001, MIN_QTY: 0.001, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
+    XRPUSDT: {STEP_SIZE: 0.1, MIN_QTY: 0.1, MIN_NOTIONAL: 5, TICK_SIZE: 0.0001}
+    BNBUSDT: {STEP_SIZE: 0.001, MIN_QTY: 0.001, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
+
+# Single-pair exchange filters default to XRPUSDT. Review them for other pairs.
 BACKTEST:
   INITIAL_BALANCE: 1000
   LIMIT: null  # Use all available candles.
@@ -30,6 +45,7 @@ BACKTEST:
   HOLDOUT_START: "2025-07-01"
   COMPARISON_MARKET: both
   SAVE_RESULTS: false
+  DATA_SOURCE: auto  # Prefer matching managed history, then bundled hourly XRPUSDT.
   TAKER_FEE: 0.0004
   SLIPPAGE_BPS: 5
   STEP_SIZE: 0.1

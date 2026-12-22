@@ -48,6 +48,7 @@ BACKTEST = (
     ("HOLDOUT_START", "Holdout from (YYYY-MM-DD)", str),
     ("COMPARISON_MARKET", "Compare (both/futures/spot)", str.lower),
     ("SAVE_RESULTS", "Save experiments (y/n)", yes_no),
+    ("DATA_SOURCE", "Source (auto/managed/bundled)", str.lower),
 )
 
 
@@ -165,7 +166,7 @@ class Editor:
                 if value:
                     self.change({"INTERVAL": value})
             elif choice == 2:
-                print("Futures testnet uses all pairs. Other runs use the first.")
+                print("Futures testnet and portfolio runs use all pairs. Other runs use the first.")
                 value = input("USDT pairs separated by commas (Enter to cancel) > ").strip()
                 if value:
                     self.change({"SYMBOL": value.split(",")})

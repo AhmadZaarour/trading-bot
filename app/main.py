@@ -3,7 +3,8 @@ import logging
 from pathlib import Path
 import signal
 
-from backtest.experiments import save_backtest
+from backtest.experiments import portfolio_report, save_backtest
+from backtest.portfolio import PortfolioBacktester
 from backtest.offline import HistoricalData, SimulationBroker
 from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
@@ -39,9 +40,14 @@ def main(settings: Settings | None = None, manager: SettingsManager | None = Non
 
 
 def run_backtest(market, config):
+    if isinstance(config["SYMBOL"], list):
+        tester = PortfolioBacktester(market, config)
+        tester.simulate(start=tester.start, end=tester.end, verbose=False)
+        print(portfolio_report(config, market, tester))
+        return tester.trades
     strategy = strategy_factory(config, market)()
     broker = SimulationBroker(config)
-    data = HistoricalData(market)
+    data = HistoricalData(market, config["BACKTEST"].get("DATA_SOURCE", "auto"))
     if market == "futures":
         tester = Backtester(RiskManager(broker), broker, strategy, data, config)
     else:

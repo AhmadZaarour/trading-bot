@@ -4,7 +4,8 @@ Crypto trading bot with live engines and backtesting strategies.
 
 ## Run the CLI
 
-From the repository root, run `python app/main.py`. The main menu offers these actions.
+From the repository root, install the dependencies in your virtual environment
+with `python -m pip install -e .`, then run `python app/main.py`.
 
 | Choice | Action |
 |---|---|
@@ -17,6 +18,8 @@ From the repository root, run `python app/main.py`. The main menu offers these a
 | 7 | View the current configuration |
 | 8 | Reopen a locally saved experiment report |
 | 9 | Research offline strategy selection by market regime |
+| 10 | Update historical archives or check local coverage |
+| 11 | Backtest multiple pairs with one shared balance on futures or spot |
 | 0 | Exit, or go back within a submenu |
 
 For a first offline run, choose **2 → 1 → 1** for a futures backtest or
@@ -67,16 +70,17 @@ settings also apply to testnet runs. Unknown keys, duplicate YAML keys, invalid
 values and incompatible strategy names stop startup. The selected mode checks
 symbol, interval and candle constraints before opening exchange clients.
 
-## Offline backtests
+## Single-pair offline backtests
 
 - Futures backtests default to `SimpleStrategy` with long and short positions.
 - Spot backtests default to `AdaptiveSpotStrategy` with cash-funded longs only.
 
-Both default to 1,000 USDT and read the hourly XRPUSDT files in `app/past_data`.
-The last downloaded candle is excluded because it may have been unfinished.
-Indicators warm up before the configured lookback. The spot file lacks the
-2023-03-24 13:00 UTC candle. The simulator warns about gaps and counts only
-observed bars. It cannot reconstruct fills during the missing hour.
+Both start with 1,000 USDT by default. A run uses the first configured
+symbol, the global interval and the selected market. It reads only local
+files. Check the history path and simulated order filters before starting.
+Indicators warm up before the configured lookback. When timestamps have
+gaps, the simulator warns and counts observed bars only. Fills during a
+missing interval cannot be reconstructed.
 
 Signals use history through the current close. Entries fill at the next recorded
 open with adverse slippage, provided the entry is still between stop and target.
@@ -91,9 +95,67 @@ closed candles and must leave room for warmup, lookback and a fill.
 
 `BACKTEST` also sets simulated price and quantity steps,
 minimum order sizes, taker fees (0.04% per fill) and slippage (5 basis points
-per fill). These are assumptions. Funding, liquidation, partial fills, order
+per fill). The default filters assume XRPUSDT. For other pairs, review
+`STEP_SIZE`, `MIN_QTY`, `MIN_NOTIONAL` and `TICK_SIZE` under **5 → 5**.
+For example, a 0.1 BTC minimum can prevent every trade in a small account.
+Candle archives do not contain historical exchange filters. These are assumptions. Funding, liquidation, partial fills, order
 book depth and spot stop-limit nonfills are not modeled. Sharpe is annualized
 from bar returns using a 365-day year and zero risk-free rate.
+
+## Portfolio backtests
+
+Use **5 → 2** to set at least two symbols in fill priority order and **5 → 1**
+to choose an interval. Update all their files in **10**. Choose **11 → 1**
+for a futures portfolio or **11 → 2** for spot. Review the per-pair filters,
+profiles, costs and shared risk limits, then start. Menu **2**, comparisons
+and regime studies continue to use the first pair only.
+
+To run a temporary five-pair experiment, save this as `portfolio.yaml` and
+run `python app/main.py --overrides portfolio.yaml` from the repository root.
+Select **11**. Each market gets a separate run with one starting balance.
+
+```yaml
+SYMBOL: [BTCUSDT, ETHUSDT, XRPUSDT, SOLUSDT, BNBUSDT]
+INTERVAL: 4h
+BACKTEST:
+  DATA_SOURCE: managed
+  SAVE_RESULTS: true
+```
+
+- **Time alignment** uses the continuous overlap of all local files after
+  applying `LIMIT` per file and excluding bars from `END` onward. Every
+  pair warms up over that same range. Missing interior candles stop the run.
+  The first trade signal comes after warmup, `LOOKBACK` and any `START` date.
+  All remaining positions close on the final shared bar.
+- **Execution** uses an independent strategy instance for each pair. Each
+  signal can fill only at the next open. The simulator considers competing
+  entries in `SYMBOL` order before evaluating any exits on that candle.
+  A skipped order expires. A later signal can try again.
+- **Capital** is shared. Each symbol can hold one position. Both markets
+  enforce `MAX_POSITIONS`, per-trade risk and `MAX_PORTFOLIO_RISK`, with a
+  stop-distance buffer and estimated costs. Opening losses reduce the risk
+  budget. Open gains enter the equity curve and increase the budget only
+  once realized. Entry limits cannot guarantee a maximum realized loss.
+- **Futures** uses `MAX_LEVERAGE`, `MAX_MARGIN_FRACTION` and each worker's
+  profile and risk overrides. All worker intervals must match `INTERVAL`.
+  **Spot** uses the configured spot profile, accepts longs only and reserves
+  purchase cost and fees against cash. Futures worker overrides have no effect.
+- **Filters** are illustrative assumptions in `portfolio_filters` in
+  `app/config/default.yaml`. These replace the four single-pair filter fields
+  for portfolio runs. Overrides merge by market, symbol and field. To add
+  a pair, supply all four positive fields for its market. For example, this
+  YAML changes only the simulated minimum notional on BTCUSDT futures.
+
+```yaml
+portfolio_filters:
+  futures:
+    BTCUSDT: {MIN_NOTIONAL: 50}
+```
+
+The report shows portfolio return and drawdown, peak simultaneous positions,
+and each symbol's trades, wins, unfilled signals and net profit or loss.
+Saved experiments include each dataset's hash, a trade log with symbols,
+and one equity value per shared close after the initial balance.
 
 ## Backtest windows and saved experiments
 
@@ -127,7 +189,51 @@ backtests also include `trades.csv` and `equity.csv`. The first equity row
 holds starting capital. Subsequent rows mark equity at the close of the
 candle identified by its UTC opening time. No exchange credentials are stored.
 
-## Download historical candles
+## Manage historical candles
+
+Select **10** to update or check one or more pairs and intervals. Enter
+comma-separated values in the menu. Updates use Binance's public spot and
+USD-M futures archives without API keys. To populate the same files from
+the command line, run from the repository root.
+
+```bash
+cd app
+python -m past_data.manage --symbols BTCUSDT ETHUSDT SOLUSDT XRPUSDT BNBUSDT --intervals 15m 1h 4h
+python -m past_data.manage --symbols BTCUSDT ETHUSDT SOLUSDT XRPUSDT BNBUSDT --intervals 15m 1h 4h --check
+```
+
+- `--market` accepts `both` (default), `spot` or `futures`. The default interval
+  is `1h`. Supported intervals are `1m`, `3m`, `5m`, `15m`, `30m`, `1h`, `2h`,
+  `4h`, `6h`, `8h`, `12h` and `1d`.
+- Dates default to the last three calendar years through yesterday UTC.
+  For example, `--start 2024-01-01 --end 2025-01-01` covers 2024. Use the same
+  window for `--check` to verify coverage including the first and last bars.
+- Files live under `data/<market>/<symbol>/<interval>.parquet` and are ignored by
+  Git. Repeat the update to fill missing timestamps and extend coverage. Existing
+  rows stay in place, including those outside the requested window. A complete
+  window needs no download. Archive publication can lag, especially for yesterday.
+- `--check` works offline. Validation checks file identity, chronological order,
+  duplicate timestamps, interval alignment, candle close times, prices and
+  volume. Updates replace each file atomically after validation. Both commands
+  exit with a nonzero status on errors or missing candles in the requested window.
+  Missing bars are never fabricated.
+
+Set `BACKTEST.DATA_SOURCE` under **5 → 5 → 15** to control offline runs.
+
+| Value | History used |
+|---|---|
+| `auto` (default) | Use the matching Parquet file if present, otherwise use the bundled file for hourly XRPUSDT only. |
+| `managed` | Require the matching Parquet file. |
+| `bundled` | Use the original hourly XRPUSDT CSV files in `app/past_data` to reproduce earlier studies. |
+
+A comparison across both markets requires the same source type for both.
+A corrupt managed file fails validation. The bundled files exclude the last
+row because it may be unfinished. The bundled spot file retains a short
+candle at 2023-03-24 12:00 UTC and lacks the following hour. Managed history
+keeps the last complete candle. Changing the source or extending the files
+can change results. Saved experiments record the resolved source and file hashes.
+
+### Separate CSV exports
 
 Main menu option **6** uses the first configured symbol and current interval.
 Choose a market and a new CSV path. The download leaves existing files intact
@@ -191,8 +297,9 @@ The comparison also accepts `--overrides ../experiment.yaml`. Leave
 the registered profiles regardless of the configured strategy selection.
 
 [View the saved results](STRATEGY_RESULTS.md). Training and validation rank
-the profiles before the final period is run. The comparison uses the bundled
-data, starts each period flat, and keeps earlier bars for indicator warmup.
+the profiles before the final period is run. The saved report used bundled
+history. New comparisons use the configured source, start each period flat
+and keep earlier bars for indicator warmup.
 Only the original baseline and the selected profile are evaluated on the
 holdout, including a repeat at double costs. This command never edits the
 trading configuration. Every candidate lost money in the training period,
@@ -222,7 +329,7 @@ by the existing ranking, and a selector that can switch profiles at signal
 time. Neither selector writes trading preferences or places orders.
 
 At each signal close the selector checks volatility against the prior 168
-hourly bars, then uses ADX and EMA direction to classify the remaining bars.
+bars at the selected interval, then uses ADX and EMA direction to classify the remaining bars.
 Profiles are scored on filled trades grouped by the signal's regime. Training
 and validation each start flat. The selector skips a regime unless one profile
 has at least ten training trades and five validation trades with a positive
@@ -276,8 +383,8 @@ symbol. Set a field to `null` to inherit its default, or set the whole
 symbol record to `null` to clear its overrides. Clear references before
 removing a configured symbol or deleting an assigned profile.
 
-Worker overrides apply only to futures testnet. Spot and offline runs use
-the first symbol and their market defaults. The bundled historical files
+Worker overrides apply to futures testnet and futures portfolio backtests.
+Spot testnet and single-pair backtests use the first symbol and their market defaults. The bundled historical files
 require XRPUSDT first and a global interval of `1h`. To backtest an assigned
 profile on that dataset, select it as the futures default in the session.
 
@@ -297,8 +404,8 @@ returns on a definite no-fill or confirmed closure and exit cleanup.
 
 These are entry limits for one process. They do not control manual positions,
 other bots, later equity declines or losses beyond estimated fills. Offline
-futures simulations apply the limits to one symbol at a time with the configured
-backtest costs and simulated entry fill.
+futures simulations apply the limits to the selected account using the
+configured costs and simulated fill. Portfolio runs share one set of limits.
 
 Before trading, the supervisor checks every symbol for exchange filters,
 one-way mode, existing positions and open orders. A failed check or thread

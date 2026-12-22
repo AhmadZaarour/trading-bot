@@ -41,7 +41,7 @@ def simulate_period(config, market, strategy, period):
             settings[key] *= 2
         config = dict(config, BACKTEST=settings)
     broker = SimulationBroker(config)
-    data = HistoricalData(market)
+    data = HistoricalData(market, config["BACKTEST"].get("DATA_SOURCE", "auto"))
     if market == "spot":
         tester = SpotBacktester(broker, strategy, data, config)
     else:
@@ -94,7 +94,8 @@ def report(results, selected, config):
     start, validation = windows["train"]
     holdout, end = windows["holdout"]
     initial_balance = config["BACKTEST"]["INITIAL_BALANCE"]
-    lines = ["# XRPUSDT hourly strategy comparison", "",
+    interval = "hourly" if config["INTERVAL"] == "1h" else config["INTERVAL"]
+    lines = [f"# {config['SYMBOL']} {interval} strategy comparison", "",
              f"Training ends before {validation}. Validation ends before {holdout}. "
              f"The holdout begins on that date. Each period starts flat with {initial_balance:,} USDT.",
              "", "Cells show net return / maximum drawdown / closed trades. "
@@ -116,10 +117,12 @@ def report(results, selected, config):
                 m = profile_results.get(period)
                 cells.append(f"{m['return']:+.2%} / {m['drawdown']:.2%} / {m['trades']}" if m else "—")
             lines.append("| " + " | ".join(cells) + " |")
-    lines.extend(["", "The holdout was excluded from profile selection. Aggregate results "
-                  "for the full history were previously viewed, so this is a retrospective "
-                  "comparison. The spot file has one missing hour. See the README for model "
-                  "assumptions and limitations."])
+    lines.extend(["", "The holdout was excluded from profile selection. "])
+    if config["BACKTEST"].get("DATA_SOURCE") == "bundled":
+        lines[-1] += "Aggregate results for the full history were previously viewed, so this is a retrospective comparison. "
+        if "spot" in results:
+            lines[-1] += "The spot file has one missing hour. "
+    lines[-1] += "See the README for model assumptions and limitations."
     return "\n".join(lines) + "\n"
 
 

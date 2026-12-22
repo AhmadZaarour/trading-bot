@@ -155,8 +155,9 @@ def report(config, results):
     windows = periods(config)
     start, validation = windows["train"]
     holdout, end = windows["holdout"]
+    interval = "hourly" if config["INTERVAL"] == "1h" else config["INTERVAL"]
     lines = [
-        "# Offline strategy selection · XRPUSDT hourly candles", "",
+        f"# Offline strategy selection · {config['SYMBOL']} {interval} candles", "",
         f"Training starts {start or 'after warmup'}. Validation starts {validation}. "
         f"The holdout starts {holdout} and ends {('before ' + end) if end else 'at the last closed bar'}. "
         f"Each period begins flat with {settings['INITIAL_BALANCE']:,} USDT. "
@@ -207,10 +208,15 @@ def report(config, results):
             cells.append(str(result["tests"]["regime"]["holdout"]["by_regime"][regime]))
             lines.append("| " + " | ".join(cells) + " |")
         lines.append("")
+    bundled = settings.get("DATA_SOURCE") == "bundled"
+    limits = "Sparse trades and changing costs"
+    if bundled and "spot" in results:
+        limits = "Sparse trades, changing costs and the missing spot candle"
     lines.extend(["## Interpretation limits", "",
-                  "This is a retrospective study of one pair. Earlier analyses saw aggregate results for "
-                  "these dates. The holdout was excluded from fitting, but repeated evaluation can still "
-                  "bias conclusions. Sparse trades, changing costs and the missing spot candle limit "
+                  "This is a retrospective study of one pair. "
+                  + ("Earlier analyses saw aggregate results for these dates. " if bundled else "")
+                  + "The holdout was excluded from fitting, but repeated evaluation can still "
+                  f"bias conclusions. {limits} limit "
                   "generalization. Regime counts depend on which earlier trades occupied the position. "
                   "No policy is promoted to testnet."])
     return "\n".join(lines) + "\n"

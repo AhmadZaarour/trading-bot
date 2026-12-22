@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from cli.prompts import choose, confirm
 from config.settings import INTERVALS, Settings, SettingsError, SettingsManager
-from strategy.profiles import PROFILES
+from cli.strategy_menu import describe, strategy_menu
 
 
 def percent(text):
@@ -62,6 +62,9 @@ def show_changes(settings, changes):
         print("  Interval", settings.INTERVAL)
     for market, name in changes.get("strategy", {}).items():
         print(f"  {market.title()} strategy  {name}")
+    for name, record in changes.get("custom_profiles", {}).items():
+        detail = describe(dict(settings.custom_profiles)[name]) if record else "remove"
+        print(f"  {name}  {detail}")
     for section, fields in (("RISK", RISK), ("BACKTEST", BACKTEST), (None, ENGINE)):
         values = getattr(settings, section) if section else settings
         keys = changes.get(section, {}) if section else changes
@@ -75,6 +78,8 @@ def show_settings(settings):
     print("Interval ", settings.INTERVAL)
     print("Futures  ", settings.strategy.futures)
     print("Spot     ", settings.strategy.spot)
+    for name, profile in settings.custom_profiles:
+        print(f"  {name}  {describe(profile)}")
     for title, values, fields in (("Risk", settings.RISK, RISK), ("Engine", settings, ENGINE),
                                   ("Backtest", settings.BACKTEST, BACKTEST)):
         print(f"\n{title}")
@@ -113,19 +118,6 @@ class Editor:
                 print("Unchanged. Enter a valid number in the displayed units.")
                 continue
             self.change({section: change} if section else change)
-
-    def strategies(self):
-        markets = list(PROFILES)
-        while True:
-            labels = [f"{m.title()}   {getattr(self.current.strategy, m)}" for m in markets]
-            choice = choose("Strategy profiles", labels)
-            if not choice:
-                return
-            market = markets[choice - 1]
-            profiles = list(PROFILES[market])
-            selected = choose(f"{market.title()} profile", profiles)
-            if selected:
-                self.change({"strategy": {market: profiles[selected - 1]}})
 
     def save(self):
         changes = self.current.changes_from(self.baseline)
@@ -167,7 +159,7 @@ class Editor:
             elif choice == 5:
                 self.edit_fields("Backtest settings", "BACKTEST", BACKTEST)
             elif choice == 6:
-                self.strategies()
+                strategy_menu(self)
             elif choice == 7:
                 try:
                     self.save()

@@ -11,7 +11,7 @@ From the repository root, run `python app/main.py`. The main menu offers these a
 | 1 | Start Binance testnet trading on futures or spot |
 | 2 | Run an offline futures or spot backtest |
 | 3 | Compare all strategy profiles offline and display the report |
-| 4 | Choose an existing profile for each market |
+| 4 | Select profiles and edit strategy parameters |
 | 5 | Edit settings, save preferences, reset defaults or discard edits |
 | 6 | Download three years of historical candles to a new CSV |
 | 7 | View the current configuration |
@@ -104,6 +104,43 @@ to download three years of hourly XRPUSDT candles. Both accept `--symbol`,
 `--interval` and `--output`. The default files are `futures_3y.csv` and
 `spot_3y.csv` in the current directory. Run from the repository root to
 keep downloads separate from the bundled backtest files.
+
+## Strategy profiles
+
+Choose **4** in the main menu. Select a futures or spot profile with **1** or
+**2**, then inspect and edit its parameters with **3** or **4**. You can copy
+any built-in profile to a new name. Editing an existing custom profile offers
+both update and copy. Updating a profile affects every use of that name.
+Cancel drops the draft. Use **5 → 7** from the main menu to persist changes.
+To remove a custom profile, first switch away from it, then use **4 → 5**.
+
+Custom names start with a lowercase letter and allow up to 40 lowercase
+letters, digits and underscores. Built-in names are reserved. The same
+settings work in a YAML file passed to `--overrides` or `--save-settings`.
+
+```yaml
+custom_profiles:
+  trend:
+    strategy: adaptive_futures
+    parameters: {score_min: 0.72, allow_range: false}
+  quiet:
+    strategy: adaptive_spot
+    parameters: {vol_mult: 1.4, require_trend: false}
+strategy: {futures: trend, spot: quiet}
+```
+
+| Implementation | Available parameters |
+|---|---|
+| `simple` (futures) | `corrected` |
+| `adaptive_futures` | `min_rr`, `adx_min`, `vol_mult`, `score_min`, `allow_range` |
+| `adaptive_spot` | `min_rr`, `adx_min`, `vol_mult`, `require_above_ema200`, `require_trend` |
+
+Reward/risk and volume multipliers must be positive. ADX ranges from 0 to 100
+and the futures score ranges from 0 to 0.95. Each named record replaces the
+previous definition in full. Omitted parameters use constructor defaults.
+The editor saves all parameters for reproducibility. A YAML value of `null`
+removes a named record. The comparison includes custom profiles alongside
+the nine built-ins and records their parameters in the report.
 
 ## Strategy comparison
 

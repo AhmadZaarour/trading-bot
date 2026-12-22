@@ -15,6 +15,9 @@ strategy:
   futures: simple
   spot: volume_12
 
+# Named strategy configurations can be added in user.yaml.
+custom_profiles: {}
+
 # Offline simulation assumptions for the bundled XRPUSDT candles.
 BACKTEST:
   INITIAL_BALANCE: 1000

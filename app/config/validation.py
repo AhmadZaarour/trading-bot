@@ -3,7 +3,7 @@
 from sys import float_info
 from dataclasses import dataclass
 
-from strategy.profiles import DEFAULTS, PROFILES
+from strategy.profiles import DEFAULTS
 
 
 class SettingsError(ValueError):
@@ -65,12 +65,6 @@ class RiskSettings:
 class StrategySettings:
     futures: str = DEFAULTS["futures"]
     spot: str = DEFAULTS["spot"]
-
-    def __post_init__(self):
-        for market, profiles in PROFILES.items():
-            name = getattr(self, market)
-            if not isinstance(name, str) or name not in profiles:
-                raise SettingsError(f"strategy.{market} must be one of {', '.join(profiles)}")
 
 
 @dataclass(frozen=True)

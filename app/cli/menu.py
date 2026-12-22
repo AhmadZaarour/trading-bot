@@ -8,6 +8,7 @@ from requests.exceptions import RequestException
 from backtest.optimize import run_comparison
 from cli.prompts import choose, confirm
 from cli.settings_menu import Editor, percentage_points, show_settings
+from cli.strategy_menu import describe, strategy_menu
 from config.settings import SettingsError
 from past_data.download import fetch_history
 from strategy.profiles import strategy_factory
@@ -36,9 +37,11 @@ def review_run(editor, market, backtest):
         print(f"\n=== {mode} · {market.title()} ===")
         print("Symbols       ", ", ".join(symbols) if isinstance(symbols, list) else symbols)
         print("Strategy      ", config["strategy"][market])
+        factory = strategy_factory(config, market)
+        print("Parameters    ", describe(factory))
         lookback = settings.LOOKBACK
         if not backtest:
-            strategy = strategy_factory(config, market)()
+            strategy = factory()
             lookback = max(lookback, getattr(type(strategy), "min_raw_candles", 0))
         print(f"Interval       {settings.INTERVAL}   Lookback {lookback} candles")
         print(f"Trade risk     {percentage_points(risk.RISK_PER_TRADE)}%   Hold up to {risk.MAX_BARS_PER_TRADE} bars")
@@ -108,7 +111,7 @@ def next_run(editor: Editor):
         title = "Trading bot" + (" · unsaved edits" if editor.dirty else "")
         choice = choose(title, [
             "Start testnet trading", "Run offline backtest", "Compare strategies",
-            "Select strategy profiles", "Settings", "Download historical data",
+            "Select or edit strategy profiles", "Settings", "Download historical data",
             "View current configuration",
         ], "Exit")
         if choice == 0:
@@ -124,7 +127,7 @@ def next_run(editor: Editor):
         elif choice == 3:
             compare_profiles(editor.current)
         elif choice == 4:
-            editor.strategies()
+            strategy_menu(editor)
         elif choice == 5:
             editor.edit()
         elif choice == 6:

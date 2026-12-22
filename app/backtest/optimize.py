@@ -11,7 +11,7 @@ from backtest.runner import Backtester
 from backtest.spot_simulation import SpotBacktester
 from config.settings import SettingsError, SettingsManager
 from engine.risk import RiskManager
-from strategy.profiles import DEFAULTS, PROFILES
+from strategy.profiles import DEFAULTS, parse_profiles, registry, strategy_factory
 
 
 VALIDATION = "2024-11-01"
@@ -33,7 +33,7 @@ def evaluate(job):
             settings[key] *= 2
         config = dict(config, BACKTEST=settings)
     broker = SimulationBroker(config)
-    strategy = PROFILES[market][name]()
+    strategy = strategy_factory(config, market, name)()
     data = HistoricalData(market)
     if market == "spot":
         tester = SpotBacktester(broker, strategy, data, config)
@@ -64,17 +64,18 @@ def select(results):
 
 
 def compare(config, run_jobs):
-    results = {m: {name: {} for name in profiles} for m, profiles in PROFILES.items()}
+    catalog = registry(parse_profiles(config.get("custom_profiles", {})))
+    results = {m: {name: {} for name in profiles} for m, profiles in catalog.items()}
 
     def run(jobs):
         for (_, market, name, period), metrics in zip(jobs, run_jobs(evaluate, jobs), strict=True):
             results[market][name][period] = metrics
 
-    run([(config, market, name, period) for market, profiles in PROFILES.items()
+    run([(config, market, name, period) for market, profiles in catalog.items()
          for name in profiles for period in ("train", "validation")])
     # Freeze both selections before evaluating any holdout bars.
     selected = {market: select(rows) for market, rows in results.items()}
-    run([(config, market, name, period) for market, profiles in PROFILES.items()
+    run([(config, market, name, period) for market, profiles in catalog.items()
          for name in profiles if name in (DEFAULTS[market], selected[market])
          for period in ("holdout", "double_cost")])
     return results, selected
@@ -109,7 +110,13 @@ def report(results, selected, initial_balance):
 
 def run_comparison(config, workers=2):
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        return report(*compare(config, pool.map), config["BACKTEST"]["INITIAL_BALANCE"])
+        text = report(*compare(config, pool.map), config["BACKTEST"]["INITIAL_BALANCE"])
+    if config.get("custom_profiles"):
+        text += "\n## Custom profiles\n\n"
+        for name, profile in parse_profiles(config["custom_profiles"]):
+            params = ", ".join(f"{k}={v}" for k, v in profile.parameters)
+            text += f"- `{name}` uses `{profile.strategy}` with `{params}`.\n"
+    return text
 
 
 def main():

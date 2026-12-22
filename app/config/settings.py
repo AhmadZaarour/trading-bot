@@ -10,6 +10,7 @@ from config.validation import (
     BacktestSettings, RiskSettings, SettingsError, StrategySettings,
     configured_symbols, positive_int,
 )
+from strategy.profiles import Profile, parse_profiles, registry
 
 
 CONFIG_DIR = Path(__file__).resolve().parent
@@ -28,12 +29,17 @@ class Settings:
     RISK: RiskSettings
     strategy: StrategySettings
     BACKTEST: BacktestSettings
+    custom_profiles: tuple[tuple[str, Profile], ...] = ()
 
     @classmethod
     def from_dict(cls, values: dict) -> "Settings":
         if not isinstance(values, dict):
             raise SettingsError("Expected a settings mapping")
         data = values.copy()
+        try:
+            data["custom_profiles"] = parse_profiles(data.get("custom_profiles", {}))
+        except ValueError as exc:
+            raise SettingsError(str(exc)) from exc
         data["SYMBOL"] = configured_symbols(data.get("SYMBOL"))
         for key, model in (("RISK", RiskSettings), ("strategy", StrategySettings),
                            ("BACKTEST", BacktestSettings)):
@@ -50,6 +56,10 @@ class Settings:
             raise SettingsError(f"Invalid settings: {exc}") from exc
 
     def __post_init__(self):
+        for market, profiles in registry(self.custom_profiles).items():
+            name = getattr(self.strategy, market)
+            if not isinstance(name, str) or name not in profiles:
+                raise SettingsError(f"strategy.{market} must be one of {', '.join(profiles)}")
         positive_int("LOOKBACK", self.LOOKBACK)
         positive_int("POLL_SECONDS", self.POLL_SECONDS)
         if self.INTERVAL not in INTERVALS:
@@ -58,6 +68,7 @@ class Settings:
     def to_dict(self) -> dict:
         """Return a detached copy compatible with existing dictionary consumers."""
         data = asdict(self)
+        data["custom_profiles"] = {name: profile.to_dict() for name, profile in self.custom_profiles}
         data["SYMBOL"] = self.SYMBOL[0] if len(self.SYMBOL) == 1 else list(self.SYMBOL)
         return data
 
@@ -67,7 +78,8 @@ class Settings:
         diff = {}
         for key, value in self.to_dict().items():
             if isinstance(value, dict):
-                value = {k: v for k, v in value.items() if v != before[key][k]}
+                removed = {k: None for k in before[key] if k not in value}
+                value = removed | {k: v for k, v in value.items() if v != before[key].get(k)}
                 if not value:
                     continue
             elif value == before[key]:
@@ -81,7 +93,14 @@ class Settings:
             raise SettingsError("Settings overrides must be a mapping")
         data = self.to_dict()
         for key, value in changes.items():
-            if key in ("RISK", "strategy", "BACKTEST") and isinstance(value, dict):
+            if key == "custom_profiles" and isinstance(value, dict):
+                # Each named record is replaced in full. Null deletes one saved record.
+                for name, record in value.items():
+                    if record is None:
+                        data[key].pop(name, None)
+                    else:
+                        data[key][name] = record
+            elif key in ("RISK", "strategy", "BACKTEST") and isinstance(value, dict):
                 data[key].update(value)
             else:
                 data[key] = value
@@ -96,7 +115,7 @@ class Settings:
             raise SettingsError(f"LOOKBACK must be below {limit} for {market} testnet")
         # Simple needs eight candles after EMA-200 warmup for its Fibonacci signal.
         # Adaptive strategies already expand the request to their own minimum.
-        if market == "futures" and self.strategy.futures in ("simple", "simple_corrected") and self.LOOKBACK < 207:
+        if market == "futures" and registry(self.custom_profiles)[market][self.strategy.futures].strategy == "simple" and self.LOOKBACK < 207:
             raise SettingsError("LOOKBACK must be at least 207 for simple futures testnet strategies")
         data = self.to_dict()
         if market == "spot":

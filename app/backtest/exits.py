@@ -38,7 +38,7 @@ def _partial(tester, trade, price, time, filters):
                  partial_time=time, partial_gross=gross, partial_fee=fee)
 
 
-def manage_exit(tester, policy, trade, row, last, filters):
+def manage_exit(tester, policy, trade, row, last, filters, *, completed=True):
     long = trade["side"] == "long"
     sign = 1 if long else -1
     opening = float(row["open"])
@@ -57,7 +57,7 @@ def manage_exit(tester, policy, trade, row, last, filters):
                 _partial(tester, trade, opening, row.name, filters)
             elif reason != "stop" and sign * (extreme - trigger) >= 0:
                 _partial(tester, trade, trigger, row.name, filters)
-    if reason is not None:
+    if reason is not None or not completed:
         return price, reason
     if policy == "trailing":
         _tighten(trade, extreme - sign * 1.5 * float(row["atr"]), filters["tickSize"])

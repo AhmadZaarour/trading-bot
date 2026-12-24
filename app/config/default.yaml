@@ -35,6 +35,10 @@ portfolio_filters:
     XRPUSDT: {STEP_SIZE: 0.1, MIN_QTY: 0.1, MIN_NOTIONAL: 5, TICK_SIZE: 0.0001}
     BNBUSDT: {STEP_SIZE: 0.001, MIN_QTY: 0.001, MIN_NOTIONAL: 5, TICK_SIZE: 0.01}
 
+# Virtual starting capital for each new named paper account.
+PAPER:
+  INITIAL_BALANCE: 1000
+
 # Single-pair exchange filters default to XRPUSDT. Review them for other pairs.
 BACKTEST:
   INITIAL_BALANCE: 1000

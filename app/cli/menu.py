@@ -10,6 +10,7 @@ from backtest.offline import history_path
 from backtest.optimize import periods, run_comparison
 from backtest.regimes import run_research
 from backtest.study import FAMILIES, POLICIES, run_study
+from cli.paper_menu import paper_menu
 from cli.prompts import choose, confirm, percentage_points
 from cli.settings_menu import Editor, show_settings
 from cli.strategy_menu import describe, strategy_menu
@@ -229,6 +230,7 @@ def next_run(editor: Editor):
             "View current configuration", "View saved experiments",
             "Research strategy selection by regime (offline)", "Manage historical data",
             "Run offline portfolio backtest", "Study entry and exit strategies (offline)",
+            "Paper trading and journal",
         ], "Exit")
         if choice == 0:
             if not editor.dirty or confirm("Exit and discard unsaved menu edits?"):
@@ -258,3 +260,5 @@ def next_run(editor: Editor):
             manage_history(editor.current)
         elif choice == 12:
             strategy_study(editor.current)
+        elif choice == 13:
+            paper_menu(editor.current)

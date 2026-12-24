@@ -215,3 +215,6 @@ __marimo__/
 
 # Locally downloaded historical market data
 /data/
+
+# Private paper accounts, SQLite journal and reports
+/paper/

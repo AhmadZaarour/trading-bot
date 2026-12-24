@@ -8,7 +8,7 @@ import yaml
 
 from config.filters import OrderFilters, merge_filters, parse_filters
 from config.validation import (
-    BacktestSettings, RiskSettings, SettingsError, StrategySettings,
+    BacktestSettings, PaperSettings, RiskSettings, SettingsError, StrategySettings,
     configured_symbols, positive_int,
 )
 from config.workers import INTERVALS, FuturesWorker, WorkerOverride, merge_workers, resolve_workers, worker_changes
@@ -30,6 +30,7 @@ class Settings:
     RISK: RiskSettings
     strategy: StrategySettings
     BACKTEST: BacktestSettings
+    PAPER: PaperSettings = PaperSettings()
     custom_profiles: tuple[tuple[str, Profile], ...] = ()
     portfolio_filters: tuple[tuple[str, str, OrderFilters], ...] = ()
     futures_workers: tuple[tuple[str, WorkerOverride], ...] = ()
@@ -48,7 +49,7 @@ class Settings:
         data["futures_workers"] = tuple((symbol, WorkerOverride(**values)) for symbol, values in assignments.items())
         data["SYMBOL"] = configured_symbols(data.get("SYMBOL"))
         for key, model in (("RISK", RiskSettings), ("strategy", StrategySettings),
-                           ("BACKTEST", BacktestSettings)):
+                           ("BACKTEST", BacktestSettings), ("PAPER", PaperSettings)):
             section = data.get(key, {})
             if not isinstance(section, dict):
                 raise SettingsError(f"{key} must be a mapping")
@@ -140,7 +141,7 @@ class Settings:
                         data[key].pop(name, None)
                     else:
                         data[key][name] = record
-            elif key in ("RISK", "strategy", "BACKTEST") and isinstance(value, dict):
+            elif key in ("RISK", "strategy", "BACKTEST", "PAPER") and isinstance(value, dict):
                 data[key].update(value)
             else:
                 data[key] = value

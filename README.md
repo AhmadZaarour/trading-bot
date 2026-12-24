@@ -21,6 +21,7 @@ with `python -m pip install -e .`, then run `python app/main.py`.
 | 10 | Update historical archives or check local coverage |
 | 11 | Backtest multiple pairs with one shared balance on futures or spot |
 | 12 | Compare entry families and exit policies in independent offline accounts |
+| 13 | Run paper trading, inspect the journal and generate performance reports |
 | 0 | Exit, or go back within a submenu |
 
 For a first offline run, choose **2 → 1 → 1** for a futures backtest or
@@ -70,6 +71,82 @@ atomically. It rewrites YAML formatting and comments. Saved strategy and risk
 settings also apply to testnet runs. Unknown keys, duplicate YAML keys, invalid
 values and incompatible strategy names stop startup. The selected mode checks
 symbol, interval and candle constraints before opening exchange clients.
+
+## Paper trading and the SQLite journal
+
+Choose **13 → 1** to create a named virtual account. Pick one market, one
+configured pair and either a profile or an entry family and exit policy.
+Choose one snapshot or continuous polling. Ctrl+C stops the loop. Use
+**13 → 2** to resume from the saved account. Paper mode reads public Binance
+candles without credentials and simulates every fill locally. It cannot place
+exchange orders. Spot allows cash-funded longs. Futures allows both directions.
+
+Set the starting balance in **5 → 11 → 1** or `PAPER.INITIAL_BALANCE` in
+YAML. The default is 1,000 USDT. Each account saves its own balance, strategy,
+risk settings, interval, simulated pair filters from `portfolio_filters`,
+backtest taker fee and slippage, and polling interval. Futures honors the
+pair's worker overrides. Use a new account name to change assumptions.
+The default database is `paper/journal.sqlite3` in the repository root, ignored
+by Git. Account updates, signals, trades and fills commit together.
+
+The same actions are available directly from a terminal.
+
+```sh
+cd app
+python -m paper run --account xrp-spot --market spot --balance 2500 --once
+python -m paper resume --account xrp-spot
+# Stop with Ctrl+C, or run these queries from another terminal in app/
+python -m paper accounts
+python -m paper history --account xrp-spot
+python -m paper report --account xrp-spot --period daily
+python -m paper report --account xrp-spot --period weekly --output ../paper/week.md
+python -m paper run --account breakout-test --market futures --family breakout --exit trailing --once
+```
+
+Use `--db PATH` before the subcommand for a separate journal. On `run`, use
+`--overrides PATH` to load temporary YAML and `--symbol BTCUSDT` to select
+a configured pair. Omitting the symbol selects the first pair. Family runs
+default to ATR exits. Without `--once`, keep the process running to collect
+new observations. Public endpoints must be accessible for the selected market.
+The journal and reports work offline.
+
+### How the simulation handles time
+
+- Polls use `POLL_SECONDS` (30 seconds by default). Only closed candles
+  produce signals. The journal records one decision per candle at the next
+  open, including flat decisions and rejection reasons.
+- Entries use the next open plus adverse slippage, matching the historical
+  model. The first observation must arrive within two polling intervals,
+  with a 10-second minimum and a cap of half a candle. This is an assumed
+  fill price. Network latency, order book depth, funding and liquidations
+  are outside the model.
+- Active candle highs and lows can trigger protection and partial fills.
+  If a single observation crosses both stop and target, the stop takes priority
+  unless the opening price resolves the order. Trailing and break-even stops
+  update after the close. The holding clock also advances only at the close.
+- On restart, missed bars can close an existing position. Older signals
+  cannot open trades. The simulator rejects stale entries and requires
+  continuous candles through the saved checkpoint.
+
+### Reading performance reports
+
+Choose **13 → 4** for a UTC day or **13 → 5** for a Monday through Sunday
+week. Reports default to the current period. On the command line,
+`--date YYYY-MM-DD` selects a period containing that date and `--output`
+writes a new Markdown file. **13 → 3** shows recent signals and trades.
+
+The report assigns net trade results to the final exit, including entry and
+partial-fill costs. Period fill fees are shown separately. The latest account
+snapshot includes unrealized P&L in equity. The comparison shows period and
+lifetime trades alongside a historical simulation with the same rules and
+starting funds. Compare per-trade expectancy, win rate and profit factor
+alongside the trade counts. A dash means the metric is undefined.
+
+At creation the account freezes a reference from up to 3,000 evaluation
+candles before its first live candle. It prefers matching local history
+and falls back to closed candles in the public response. It excludes forced
+end-of-data exits. The report identifies the source and dates or explains
+why a comparison is unavailable.
 
 ## Single-pair offline backtests
 
@@ -325,7 +402,7 @@ fixed while varying the other, or run every combination. The study uses all
 configured symbols, the global interval, risk limits, `portfolio_filters` and
 `BACKTEST.COMPARISON_MARKET`. Each pair starts each period with its own cash
 balance. Worker assignments and trading preferences have no effect on entry
-or exit selection. The research rules are available offline only.
+or exit selection. You can also use these rules for simulated paper trades in menu **13**.
 
 | Entry family | Long signal at the close |
 |---|---|

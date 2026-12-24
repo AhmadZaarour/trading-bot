@@ -136,6 +136,7 @@ class Backtester:
         return self.trades, self.equity_curve
 
     def _open_trade(self, signal, row, i, filters, symbol, equity):
+        self.rejection_reason = "invalid_levels"
         if any(signal.get(k) is None for k in ("entry", "sl", "tp")):
             return None
         side = signal["signal"]
@@ -155,6 +156,7 @@ class Backtester:
 
         qty = self._size_position(entry, sl, filters, symbol, equity)
         if qty <= 0 or qty * entry < (filters.get("minNotional") or 0):
+            self.rejection_reason = "risk_or_order_filters"
             return None
         fee = self._calc_fee(entry, qty)
         self.balance -= fee

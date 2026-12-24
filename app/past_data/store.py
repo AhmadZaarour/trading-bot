@@ -55,7 +55,7 @@ class Dataset:
         raise ValueError(f"No {preference} history for {self.market} {self.symbol} {self.interval}. "
                          "Update local history in menu 10. Bundled data covers only hourly XRPUSDT.")
 
-    def validate(self, frame, *, legacy=False):
+    def validate(self, frame, *, legacy=False, live_at=None):
         index = frame.index
         if frame.empty or not isinstance(index, pd.DatetimeIndex) or index.hasnans or index.tz is not None:
             raise ValueError("Expected nonempty UTC candles indexed by open_time")
@@ -75,7 +75,10 @@ class Dataset:
                 print("Warning: bundled spot history retains one short candle at 2023-03-24 12:00 UTC.")
             else:
                 raise ValueError(f"Invalid close time for {self.interval} candle at {bad[0]}")
-        if index[-1] + self.step > utc_today():
+        if live_at is not None:
+            if index[-1] != live_at.floor(self.step):
+                raise ValueError("Public feed has no current candle. Check the feed and UTC clock.")
+        elif index[-1] + self.step > utc_today():
             raise ValueError("Archive contains an incomplete UTC day")
         if not np.isfinite(frame[COLUMNS].to_numpy(dtype=float)).all():
             raise ValueError("Non-finite candle values")

@@ -78,6 +78,16 @@ def iso_date(value):
 
 
 @dataclass(frozen=True)
+class PaperSettings:
+    INITIAL_BALANCE: float = 1000
+
+    def __post_init__(self):
+        number("PAPER.INITIAL_BALANCE", self.INITIAL_BALANCE)
+        if self.INITIAL_BALANCE <= 0:
+            raise SettingsError("PAPER.INITIAL_BALANCE must be positive")
+
+
+@dataclass(frozen=True)
 class BacktestSettings:
     TAKER_FEE: float
     SLIPPAGE_BPS: float

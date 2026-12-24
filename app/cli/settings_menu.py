@@ -33,6 +33,7 @@ ENGINE = (
     ("LOOKBACK", "Lookback (candles)", int),
     ("POLL_SECONDS", "Polling interval (seconds)", int),
 )
+PAPER = (("INITIAL_BALANCE", "Virtual starting balance (USDT)", float),)
 BACKTEST = (
     ("INITIAL_BALANCE", "Starting balance (USDT)", float),
     ("LIMIT", "Recent candles (count or all)", limit),
@@ -82,7 +83,7 @@ def show_changes(settings, changes):
                 if key == "risk_per_trade" and value is not None:
                     value = f"{percentage_points(value)}%"
                 print(f"    {key}  {value if value is not None else 'inherit'}")
-    for section, fields in (("RISK", RISK), ("BACKTEST", BACKTEST), (None, ENGINE)):
+    for section, fields in (("RISK", RISK), ("BACKTEST", BACKTEST), ("PAPER", PAPER), (None, ENGINE)):
         values = getattr(settings, section) if section else settings
         keys = changes.get(section, {}) if section else changes
         for label in field_labels(values, [field for field in fields if field[0] in keys]):
@@ -99,7 +100,7 @@ def show_settings(settings):
         print(f"  {name}  {describe(profile)}")
     show_workers(settings)
     for title, values, fields in (("Risk", settings.RISK, RISK), ("Engine", settings, ENGINE),
-                                  ("Backtest", settings.BACKTEST, BACKTEST)):
+                                  ("Backtest", settings.BACKTEST, BACKTEST), ("Paper", settings.PAPER, PAPER)):
         print(f"\n{title}")
         for label in field_labels(values, fields):
             print(" ", label)
@@ -156,7 +157,7 @@ class Editor:
                 f"Symbols           {', '.join(self.current.SYMBOL)}",
                 "Risk management", "Engine settings", "Backtest settings",
                 "Strategy defaults", "Save menu edits", "Reset to factory defaults",
-                "Discard unsaved edits", "Futures testnet workers",
+                "Discard unsaved edits", "Futures testnet workers", "Paper trading",
             ])
             if choice == 0:
                 return
@@ -193,3 +194,5 @@ class Editor:
                 self.current = self.baseline
             elif choice == 10:
                 worker_menu(self)
+            elif choice == 11:
+                self.edit_fields("Paper trading", "PAPER", PAPER)

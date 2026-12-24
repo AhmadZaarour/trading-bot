@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 
+from backtest.analytics import analyze, format_analytics, trade_details
 from engine.portfolio import Portfolio
 from engine.precision import floor_step
 from indicators.features import add_indicators
@@ -132,7 +133,7 @@ class Backtester:
         return {
             "symbol": symbol, "side": side, "entry": entry, "sl": sl, "tp": tp, "bars_open": 0,
             "qty": qty, "entry_i": i, "entry_fee": fee, "entry_time": row.name,
-            "risk_per_unit": abs(entry - sl),
+            "risk_per_unit": abs(entry - sl), "sizing_balance": equity,
         }
 
     def _size_position(self, entry, sl, filters, symbol, equity):
@@ -179,13 +180,8 @@ class Backtester:
 
         df = pd.DataFrame(trades)
 
-        wins = df[df["pnl"] > 0].shape[0]
-        losses = df[df["pnl"] < 0].shape[0]
-        breakevens = df[df["pnl"] == 0].shape[0]
-        total = len(df)
-
-        win_rate = (wins / total) * 100 if total > 0 else 0
-
+        analysis = analyze(trades)
+        stats = analysis["overall"]
         final_balance = equity_curve[-1] if equity_curve else self.initial_balance
         total_profit = final_balance - self.initial_balance
         roi = (total_profit / self.initial_balance) * 100 if self.initial_balance > 0 else 0
@@ -202,20 +198,10 @@ class Backtester:
             periods = pd.Timedelta(days=365) / pd.Timedelta(self.interval)
             sharpe = returns.mean() / returns.std(ddof=1) * np.sqrt(periods)
 
-        # R-multiples using INITIAL risk (not moved SL)
-        r_mults = []
-        for t in trades:
-            risk_per_unit = float(t.get("risk_per_unit", 0.0))
-            if risk_per_unit > 0:
-                risk = risk_per_unit * float(t["qty"])
-                r_mults.append(float(t["pnl"]) / risk)
-
-        avg_r = float(np.mean(r_mults)) if r_mults else 0.0
-
         print(f"\n=== {self.market} Backtest Report ===")
-        print(f"Total trades: {total}")
-        print(f"Wins: {wins} | Losses: {losses} | Breakevens: {breakevens}")
-        print(f"Win rate: {win_rate:.2f}%")
+        print(f"Total trades: {stats['trades']}")
+        print(f"Wins: {stats['wins']} | Losses: {stats['losses']} | Breakevens: {stats['breakevens']}")
+        print(f"Win rate: {stats['win_rate']:.2%}")
         print(f"Initial balance: ${self.initial_balance:,.2f}")
         print(f"Final balance:   ${final_balance:,.2f}")
         print(f"Total profit:    ${total_profit:,.2f}")
@@ -223,7 +209,7 @@ class Backtester:
         print(f"Max drawdown (USDT): {max_dd:,.2f}")
         print(f"Max drawdown (% of peak): {max_dd_pct:.2f}%")
         print(f"Annualized Sharpe: {sharpe:.2f}" if sharpe is not None else "Annualized Sharpe: N/A")
-        print(f"Average R-multiple: {avg_r:.2f}")
+        print(format_analytics(analysis))
 
         fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
 
@@ -274,6 +260,7 @@ class Backtester:
         trade["pnl"] = net_pnl
         trade["result"] = "win" if net_pnl > 0 else "loss" if net_pnl < 0 else "breakeven"
 
+        trade.update(trade_details(trade, df, i, exit_price))
         self.trades.append(trade)
         if self.portfolio:
             self.portfolio.release(trade["symbol"])

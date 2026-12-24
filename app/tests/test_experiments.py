@@ -80,6 +80,13 @@ BACKTEST:
         record = json.loads((directory / "results.json").read_text())
         equity = pd.read_csv(directory / "equity.csv")
         trades = pd.read_csv(directory / "trades.csv")
+        analytics = record["results"]["analytics"]
+        grouped = pd.read_csv(directory / "analytics.csv")
+        self.assertIn("## Trade analytics", (directory / "report.md").read_text())
+        self.assertTrue({"regime", "mae_r", "mfe_r", "entry_hour_utc", "entry_weekday_utc"} <= set(trades))
+        self.assertGreater(len(trades), 0)
+        self.assertAlmostEqual(analytics["overall"]["expectancy"], trades.pnl.mean())
+        self.assertAlmostEqual(grouped.loc[grouped.group == "exit_reason", "net_pnl"].sum(), trades.pnl.sum())
         self.assertEqual(len(equity), 14 * 24 + 1)
         self.assertEqual(equity.candle_open_utc.iloc[1], "2025-08-01 00:00:00")
         self.assertEqual(equity.candle_open_utc.iloc[-1], "2025-08-14 23:00:00")
@@ -105,4 +112,6 @@ BACKTEST:
             main.main(self.settings)
         self.assertEqual(len(experiments.saved_reports()), 2)
         self.assertIn("# Spot backtest", log.getvalue())
-        self.assertTrue(pd.read_csv(experiments.saved_reports()[0].parent / "trades.csv").empty)
+        folder = experiments.saved_reports()[0].parent
+        self.assertTrue(pd.read_csv(folder / "trades.csv").empty)
+        self.assertEqual(pd.read_csv(folder / "analytics.csv").trades.tolist(), [0])

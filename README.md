@@ -189,6 +189,41 @@ backtests also include `trades.csv` and `equity.csv`. The first equity row
 holds starting capital. Subsequent rows mark equity at the close of the
 candle identified by its UTC opening time. No exchange credentials are stored.
 
+## Trade analytics
+
+Single-pair and portfolio runs (menus **2** and **11**) calculate these
+statistics automatically. Enable **5 → 5 → 14** to save results. Open **8**
+to read a saved report. [Read the five-pair analysis](TRADE_ANALYTICS.md)
+for an example with cost and risk sensitivity checks.
+
+- **Profit factor** divides total net gains on winners by the absolute total
+  net losses on losers. With no losses, the report shows ∞ for positive
+  gains and a dash otherwise. Both cases export as null in JSON. **Expectancy**
+  averages net P&L across all closed trades, including break-evens.
+- **Risk units (R)** use the absolute entry-to-stop distance times quantity.
+  Mean net R weights trades equally. Risk-weighted R divides total net P&L
+  by total initial risk. Compare both to check the impact of sizing.
+- **Maximum adverse and favorable excursions (MAE and MFE)** measure the
+  largest moves against and in favor of the position from the slipped entry
+  price. Both are nonnegative and exclude fees. Each trade records USDT,
+  percentage points of entry price and R. For stops and targets we know
+  only the exit candle's open and trigger or gap price before closure.
+  The simulation excludes its unordered extremes. Timeouts and final closes
+  include the whole candle. Report tables show mean excursions in R.
+- **Longest losing streak** counts consecutive negative net outcomes in exit
+  order. Break-evens reset it. Simultaneous exits follow simulator order.
+- **Breakdowns** group trades by side, pair, exit reason, outcome, UTC entry
+  hour and weekday, and the [market regime](#offline-strategy-selection-research)
+  at the preceding signal close. Fewer than 168 prior indicator bars yield
+  `unknown`. Only groups with trades appear. Timing groups describe the
+  sample and can be noisy.
+
+Saved runs add individual measurements to `trades.csv`, aggregate and grouped
+statistics to `analytics.csv` and `results.json` under `results.analytics`,
+and tables to `report.md`. The CSV field `quote_pnl` uses observed market
+prices with quantities held fixed. Subtract `slippage_cost` and `fees` to
+recover net `pnl`. Older saved runs remain unchanged.
+
 ## Manage historical candles
 
 Select **10** to update or check one or more pairs and intervals. Enter

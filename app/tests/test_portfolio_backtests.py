@@ -92,6 +92,10 @@ class PortfolioTests(unittest.TestCase):
         self.assertAlmostEqual(curve[2], 1000 - btc["entry_fee"] - eth["entry_fee"]
                                + (105 - btc["entry"]) * btc["qty"] + (eth["entry"] - 97) * eth["qty"])
         self.assertAlmostEqual(curve[-1], 1000 + sum(t["pnl"] for t in trades))
+        for t in trades:
+            self.assertAlmostEqual(t["quote_pnl"] - t["fees"] - t["slippage_cost"], t["pnl"])
+        self.assertAlmostEqual(btc["mfe"], (106 - btc["entry"]) * btc["qty"])
+        self.assertAlmostEqual(eth["mfe"], (eth["entry"] - 96) * eth["qty"])
         self.assertTrue(all(t["exit_reason"] == "end_of_data" for t in trades))
 
     def test_risk_margin_and_worker_limits(self):
@@ -184,6 +188,9 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual(saved["data_sha256"]["spot"], {
             s: hashlib.sha256(Dataset("spot", s, "1h").path.read_bytes()).hexdigest() for s in PAIRS})
         self.assertEqual(list(saved["results"]["symbols"]), PAIRS)
+        self.assertIn("Trade analytics", output.getvalue())
+        self.assertEqual(saved["results"]["analytics"]["overall"]["trades"], 0)
+        self.assertTrue((folder / "analytics.csv").is_file())
         self.assertEqual(yaml.safe_load((folder / "settings.yaml").read_text()), settings.for_portfolio("spot"))
         self.assertIn("symbol", pd.read_csv(folder / "trades.csv").columns)
         self.assertAlmostEqual(pd.read_csv(folder / "equity.csv").equity.iloc[-1], 1000)

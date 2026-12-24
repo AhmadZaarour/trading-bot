@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from backtest.analytics import analytics_rows, analyze, format_analytics
 from backtest.offline import history_path
 from strategy.profiles import parse_profiles, registry
 
@@ -55,8 +56,12 @@ def save_experiment(config, kind, markets, results, report, *, tester=None):
         (path / "report.md").write_text(report, encoding="utf-8")
         if tester is not None:
             trades = pd.DataFrame(tester.trades) if tester.trades else pd.DataFrame(
-                columns=["symbol", "entry_time", "exit_time", "side", "entry", "exit_price", "qty", "pnl", "exit_reason"])
+                columns=["symbol", "entry_time", "exit_time", "side", "entry", "exit_price", "qty", "pnl",
+                         "exit_reason", "signal_time", "regime", "entry_hour_utc", "entry_weekday_utc",
+                         "initial_risk", "risk_fraction", "net_r", "mae", "mfe", "mae_pct", "mfe_pct",
+                         "mae_r", "mfe_r", "quote_pnl", "slippage_cost", "fees"])
             trades.to_csv(path / "trades.csv", index=False)
+            pd.DataFrame(analytics_rows(results["analytics"])).to_csv(path / "analytics.csv", index=False)
             # The opening balance precedes the first simulated close.
             equity = pd.DataFrame({"candle_open_utc": [None, *tester.bar_times], "equity": tester.equity_curve})
             equity.to_csv(path / "equity.csv", index=False)
@@ -78,6 +83,8 @@ def save_backtest(config, market, tester):
         f"| {result['trades']} | {result['wins']} | {result['return']:+.2%} | "
         f"{result['drawdown']:.2%} | {result['final_balance']:,.2f} |\n"
     )
+    result["analytics"] = analyze(tester.trades)
+    report += "\n" + format_analytics(result["analytics"])
     return save_experiment(config, market, [market], result, report, tester=tester)
 
 
@@ -104,7 +111,8 @@ def portfolio_report(config, market, tester):
                                          unfilled=unfilled, pnl=pnl)
         lines.append(f"| {symbol} | {profile} | {len(trades)} | {wins} | {unfilled} | {pnl:+,.2f} |")
     lines.extend(["", "Unfilled signals include invalid opening prices, order filters and portfolio limits."])
-    report = "\n".join(lines) + "\n"
+    result["analytics"] = analyze(tester.trades)
+    report = "\n".join(lines) + "\n\n" + format_analytics(result["analytics"])
     if config["BACKTEST"].get("SAVE_RESULTS"):
         save_experiment(config, f"{market}-portfolio", [market], result, report, tester=tester)
     return report

@@ -20,6 +20,7 @@ with `python -m pip install -e .`, then run `python app/main.py`.
 | 9 | Research offline strategy selection by market regime |
 | 10 | Update historical archives or check local coverage |
 | 11 | Backtest multiple pairs with one shared balance on futures or spot |
+| 12 | Compare entry families and exit policies in independent offline accounts |
 | 0 | Exit, or go back within a submenu |
 
 For a first offline run, choose **2 → 1 → 1** for a futures backtest or
@@ -108,7 +109,7 @@ Use **5 → 2** to set at least two symbols in fill priority order and **5 → 1
 to choose an interval. Update all their files in **10**. Choose **11 → 1**
 for a futures portfolio or **11 → 2** for spot. Review the per-pair filters,
 profiles, costs and shared risk limits, then start. Menu **2**, comparisons
-and regime studies continue to use the first pair only.
+and regime studies continue to use the first pair only. Menu **12** uses all pairs independently.
 
 To run a temporary five-pair experiment, save this as `portfolio.yaml` and
 run `python app/main.py --overrides portfolio.yaml` from the repository root.
@@ -316,6 +317,94 @@ previous definition in full. Omitted parameters use constructor defaults.
 The editor saves all parameters for reproducibility. A YAML value of `null`
 removes a named record. The comparison includes custom profiles alongside
 the nine built-ins and records their parameters in the report.
+
+## Entry and exit strategy study
+
+Choose **12** to run one entry family with one exit policy, hold one side
+fixed while varying the other, or run every combination. The study uses all
+configured symbols, the global interval, risk limits, `portfolio_filters` and
+`BACKTEST.COMPARISON_MARKET`. Each pair starts each period with its own cash
+balance. Worker assignments and trading preferences have no effect on entry
+or exit selection. The research rules are available offline only.
+
+| Entry family | Long signal at the close |
+|---|---|
+| `trend_following` | EMA 20 above 50 above 200, ADX at least 22, price crosses back above EMA 20 after a pullback |
+| `breakout` | Close above the previous 20-bar high, prior range at most six prior ATRs, volume at least 1.5 times the previous 20-bar mean |
+| `mean_reversion` | ADX below 20, previous close below the lower Bollinger Band with RSI below 30, current close back inside the bands |
+| `momentum` | Six-bar return above 1% and greater than the previous six-bar return, RSI crosses up through 60 |
+| `multi_timeframe` | Close above the previous eight-bar high while the latest complete higher candle closes above EMA 20 above EMA 50 |
+
+Futures also allow the mirrored short rules, with RSI above 70 for overbought
+reversals and crossing down through 40 for negative momentum. Spot allows
+longs only. Higher candles combine four complete lower candles in UTC bins
+anchored to the Unix epoch. A two-hour study therefore uses eight-hour trend
+direction. An incomplete higher candle cannot influence the entry signal.
+
+| Exit policy | Behavior |
+|---|---|
+| `fixed_rr` | 1% stop distance and 2% profit target |
+| `atr` | Reference stop distance of 1.5 signal-bar ATRs and a target at twice that distance |
+| `trailing` | Tighten the ATR stop using each completed bar's favorable extreme minus 1.5 current ATRs for longs, plus for shorts |
+| `break_even` | Move the stop to the entry price after a 1 R favorable move. Fees, tick rounding and slippage can still cause a loss |
+| `partial` | Take half at 1 R, rounded down to the quantity step, and leave the rest protected. Keep the full position if either leg fails minimum size checks |
+| `dynamic` | Exit at the next open after a close on the adverse side of EMA 20. Protective gaps take precedence |
+
+The last four policies start with the reference ATR stop and target.
+Brackets use the next open's slipped fill and exchange tick rounding.
+Stop changes take effect on the next candle. A gap uses the open. If both
+protective levels are touched inside one candle, the stop takes priority.
+Each partial fill incurs slippage and fees. The remaining quantity determines
+open equity, and both legs count as one closed trade. All policies retain
+the holding limit and close remaining positions on the last bar.
+
+### Reproduce the studies
+
+From the repository root, run the following with the default risk and cost
+assumptions. Only the history update commands require network access.
+
+```bash
+cd app
+python -m past_data.manage --symbols BTCUSDT ETHUSDT XRPUSDT SOLUSDT BNBUSDT --intervals 2h --start 2021-10-01 --end 2023-01-01
+python -m past_data.manage --market futures --symbols BTCUSDT ETHUSDT XRPUSDT SOLUSDT BNBUSDT --intervals 2h --start 2020-10-01 --end 2021-10-01
+python -m backtest.study --overrides ../examples/strategy-study.yaml --save-results
+python -m backtest.study --overrides ../examples/strategy-study-2021.yaml --save-results
+```
+
+For a subset, add `--families breakout momentum --exits atr trailing`.
+Use `--output report.md` for a standalone report. For the interactive version,
+run `python main.py --overrides ../examples/strategy-study.yaml` from `app`,
+then choose **12**. Enable saving to reopen the report with **8**. Each saved
+study includes `study.csv` with one row per market, symbol, family, policy
+and period, plus the settings, file hashes and JSON results.
+
+The study applies the candle limit to history ending before `BACKTEST.END`.
+This keeps the warmup stable as new files arrive. Allow at least 199 raw
+indicator warmup bars plus the greater of 203 bars and `LOOKBACK` before
+`START`. Each stage computes features only through its own exclusive end.
+The same rules run in development, validation and holdout, followed by a
+holdout replay at double fees and slippage. No optimizer fits parameters
+or selects exits. A comparison requires continuous history and matching
+evaluation dates. When published monthly data omits bars, menu **10** tries
+the corresponding daily archives before reporting gaps.
+
+### Findings
+
+[2022 spot and futures results](STRATEGY_STUDY.md) ·
+[2021 futures results](STRATEGY_STUDY_2021.md)
+
+Each study reserves September through December for evaluation after the
+January–April and May–August periods. The 2022 data came from a separate
+historical range from the earlier portfolio analytics. The second study
+replayed the same rules on an earlier year. Several 2021 spot archives
+contained short candles, so the second study covers only futures.
+
+No combination earned positive average returns across all three periods
+within a market and year. Mean reversion with the ATR exit had positive
+holdout returns in both futures studies, with just five trades in 2021
+and four in 2022 across all five pairs. That sample is too small to justify
+changing trading defaults. These are retrospective tests with correlated
+markets, multiple comparisons and simulated exchange rules.
 
 ## Strategy comparison
 

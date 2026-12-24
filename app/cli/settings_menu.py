@@ -166,7 +166,7 @@ class Editor:
                 if value:
                     self.change({"INTERVAL": value})
             elif choice == 2:
-                print("Futures testnet and portfolio runs use all pairs. Other runs use the first.")
+                print("Futures testnet, portfolio runs and menu 12 use all pairs. Single-pair runs use the first.")
                 value = input("USDT pairs separated by commas (Enter to cancel) > ").strip()
                 if value:
                     self.change({"SYMBOL": value.split(",")})

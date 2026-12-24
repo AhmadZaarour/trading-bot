@@ -5,6 +5,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from backtest.analytics import analyze, format_analytics, trade_details
+from backtest.exits import POLICIES, bracket, manage_exit
 from engine.portfolio import Portfolio
 from engine.precision import floor_step
 from indicators.features import add_indicators
@@ -74,6 +75,18 @@ class Backtester:
             first = max(first, df.index.searchsorted(pd.Timestamp(start)))
         if len(df) <= first:
             return self.trades, self.equity_curve
+        return self._simulate_bars(df, first, verbose)
+
+    def simulate_signals(self, df, first, directions, policy):
+        """Run one independent research treatment with precomputed causal directions."""
+        if first < 1 or first + 1 >= len(df) or not directions.index.equals(df.index):
+            raise ValueError("Need aligned signals and at least two evaluation bars after warmup")
+        if policy not in POLICIES or not directions.isin((-1, 0, 1)).all():
+            raise ValueError("Expected a known exit policy and directions of -1, 0 or 1")
+        self._reset()
+        return self._simulate_bars(df, first, False, directions.to_numpy(), policy)
+
+    def _simulate_bars(self, df, first, verbose, directions=None, policy=None):
         self.bar_times = df.index[first:]
         if verbose:
             print(f"{self.market} {self.symbol} {self.interval}: "
@@ -81,15 +94,25 @@ class Backtester:
         filters = self.broker.get_filters(self.symbol)
         trade = pending = None
         for i in range(first, len(df)):
-            row = df.iloc[i]
+            if trade is not None or pending is not None:
+                row = df.iloc[i]
             if pending is not None:
+                if policy is not None:
+                    fill = self._apply_slippage(float(row["open"]), pending, is_entry=True)
+                    pending = bracket(policy, pending, fill, float(df["atr"].iloc[i - 1]))
                 trade = self._open_trade(pending, row, i, filters, self.symbol, self.balance)
+                if trade is not None and policy is not None:
+                    trade.update(exit_policy=policy, initial_sl=trade["sl"])
                 pending = None
 
             # Protection is active immediately after filling at the open.
             if trade is not None:
                 trade["bars_open"] += 1
-                exit_price, reason = self._resolve_exit(trade, row, i == len(df) - 1)
+                last = i == len(df) - 1
+                if policy is None:
+                    exit_price, reason = self._resolve_exit(trade, row, last)
+                else:
+                    exit_price, reason = manage_exit(self, policy, trade, row, last, filters)
                 if exit_price is not None:
                     trade["exit_reason"] = reason
                     self._close_trade(trade, exit_price, df, i)
@@ -100,9 +123,14 @@ class Backtester:
                 equity += self._unrealized(trade, row["close"])
             elif self.balance > 0 and i + 1 < len(df):
                 # Restrict the strategy to information available at this close.
-                signal = self.strategy.test_evaluate(df.iloc[:i + 1], i)
-                if signal and signal.get("signal") in self.sides:
-                    pending = signal
+                if directions is None:
+                    signal = self.strategy.test_evaluate(df.iloc[:i + 1], i)
+                    if signal and signal.get("signal") in self.sides:
+                        pending = signal
+                elif directions[i]:
+                    side = "long" if directions[i] > 0 else "short"
+                    if side in self.sides:
+                        pending = side
             self.equity_curve.append(equity)
 
         return self.trades, self.equity_curve
@@ -238,7 +266,7 @@ class Backtester:
     @staticmethod
     def _unrealized(trade, price):
         direction = 1 if trade["side"] == "long" else -1
-        return direction * (float(price) - trade["entry"]) * trade["qty"]
+        return direction * (float(price) - trade["entry"]) * trade.get("remaining_qty", trade["qty"])
 
     def _close_trade(self, trade, exit_price, df, i):
         # Exit action depends on side: long exit = SELL, short exit = BUY
@@ -246,11 +274,14 @@ class Backtester:
 
         gross_pnl = self._unrealized(trade, exec_exit)
 
-        exit_fee = self._calc_fee(exec_exit, trade["qty"])
+        exit_fee = self._calc_fee(exec_exit, trade.get("remaining_qty", trade["qty"]))
 
         # Balance already paid entry_fee on entry; add (gross - exit_fee) now
         self.balance += (gross_pnl - exit_fee)
 
+        # A partial fill was already settled in the wallet. Aggregate both legs only for reporting.
+        gross_pnl += trade.get("partial_gross", 0.)
+        exit_fee += trade.get("partial_fee", 0.)
         net_pnl = (gross_pnl - exit_fee) - float(trade.get("entry_fee", 0.0))
 
         trade["exit_price"] = exec_exit

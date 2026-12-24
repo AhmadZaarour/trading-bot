@@ -9,6 +9,7 @@ from backtest.experiments import saved_reports
 from backtest.offline import history_path
 from backtest.optimize import periods, run_comparison
 from backtest.regimes import run_research
+from backtest.study import FAMILIES, POLICIES, run_study
 from cli.prompts import choose, confirm, percentage_points
 from cli.settings_menu import Editor, show_settings
 from cli.strategy_menu import describe, strategy_menu
@@ -140,6 +141,30 @@ def compare_profiles(settings, *, research=False):
         print(f"Comparison failed. {exc}")
 
 
+def strategy_study(settings):
+    try:
+        config = settings.for_strategy_study()
+        periods(config)
+        simulation = settings.BACKTEST
+        print(f"Independent {simulation.COMPARISON_MARKET} accounts · {settings.INTERVAL} · "
+              f"{', '.join(settings.SYMBOL)} · {config['BACKTEST']['DATA_SOURCE']}")
+        print(f"Validation     {simulation.VALIDATION_START}   Holdout {simulation.HOLDOUT_START}")
+        print(f"Balance        {simulation.INITIAL_BALANCE:,.2f} USDT per pair")
+        show_window(simulation, None)
+        family = choose("Entry family", ["All", *FAMILIES])
+        if not family:
+            return
+        policy = choose("Exit policy", ["All", *POLICIES])
+        if not policy:
+            return
+        families = FAMILIES if family == 1 else (FAMILIES[family - 2],)
+        policies = POLICIES if policy == 1 else (POLICIES[policy - 2],)
+        if confirm("Run the offline study with these fixed rules?"):
+            print(run_study(config, families=families, policies=policies))
+    except (ValueError, OSError) as exc:
+        print(f"Study failed. {exc}")
+
+
 def manage_history(settings):
     action = choose("Manage historical data", ["Update from Binance public archives", "Check local files"])
     if not action:
@@ -203,7 +228,7 @@ def next_run(editor: Editor):
             "Select or edit strategy profiles", "Settings", "Export historical CSV",
             "View current configuration", "View saved experiments",
             "Research strategy selection by regime (offline)", "Manage historical data",
-            "Run offline portfolio backtest",
+            "Run offline portfolio backtest", "Study entry and exit strategies (offline)",
         ], "Exit")
         if choice == 0:
             if not editor.dirty or confirm("Exit and discard unsaved menu edits?"):
@@ -231,3 +256,5 @@ def next_run(editor: Editor):
             compare_profiles(editor.current, research=True)
         elif choice == 10:
             manage_history(editor.current)
+        elif choice == 12:
+            strategy_study(editor.current)

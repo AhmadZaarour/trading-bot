@@ -1,4 +1,4 @@
-# Futures testnet and portfolio backtests accept a list, e.g. [XRPUSDT, BTCUSDT]. Other modes use the first.
+# Futures testnet, portfolio backtests and menu 12 use all pairs, e.g. [XRPUSDT, BTCUSDT].
 SYMBOL: XRPUSDT
 LOOKBACK: 250
 POLL_SECONDS: 30

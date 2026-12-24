@@ -16,7 +16,7 @@ def trade_details(trade, frame, exit_i, exit_quote):
     entry_quote = float(frame["open"].iloc[first])
     # Stop/target candles have ambiguous paths. The open and trigger (or gap
     # open) are known, but either extreme could have occurred after the exit.
-    protective = trade["exit_reason"] in ("stop", "target")
+    protective = trade["exit_reason"] in ("stop", "target", "dynamic")
     stop = exit_i if protective else exit_i + 1
     full = frame.iloc[first:stop]
     opening = float(frame["open"].iloc[exit_i])
@@ -27,6 +27,8 @@ def trade_details(trade, frame, exit_i, exit_quote):
     moves = (direction * (low - entry), direction * (high - entry))
     adverse, favorable = max(0., -min(moves)), max(0., max(moves))
     quote_pnl = direction * (exit_quote - entry_quote) * qty
+    if "partial_qty" in trade:
+        quote_pnl += direction * (trade["partial_quote"] - exit_quote) * trade["partial_qty"]
     timestamp = trade["entry_time"]
     return {
         "signal_time": frame.index[first - 1],

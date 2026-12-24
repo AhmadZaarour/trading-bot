@@ -75,6 +75,18 @@ class HistoryTests(unittest.TestCase):
         loaded = HistoricalData("spot").latest_df("BTCUSDT", "4h", limit=2)
         self.assertEqual(list(loaded.index), list(data.index[-2:]))
 
+    def test_daily_repairs_an_incomplete_month_without_duplicating_bars(self):
+        data = candles(bars=12)
+        self.session.get.side_effect = [
+            archive(self.dataset, "2024-01", data.drop(data.index[9])),
+            archive(self.dataset, "2024-01-02", data.iloc[6:]),
+        ]
+        result = sync(self.dataset, "2024-01-01", "2024-01-03", self.session)
+        self.assertEqual(result, Update(12, 12, 0))
+        self.assertEqual(self.session.get.call_count, 2)
+        self.assertIn("2024-01-02.zip", self.session.get.call_args.args[0])
+        self.assertTrue(self.dataset.read().index.is_unique)
+
     def test_daily_fallback_and_unpublished_candles(self):
         self.session.get.side_effect = [
             Mock(status_code=404), archive(self.dataset, "2024-01-31", candles("2024-01-31")),

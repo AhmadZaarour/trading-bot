@@ -79,14 +79,19 @@ def sync(dataset: Dataset, start, end, session):
         frame = None
         if month < current:
             frame = fetch_archive(session, dataset, str(month))
+        left, right = missing.searchsorted([month.start_time, (month + 1).start_time])
+        remaining = missing[left:right]
         if frame is not None:
-            additions.append(frame.loc[frame.index.isin(missing)])
-        elif month >= current - 1:
-            # The previous monthly file can lag behind the daily files.
-            for day in days[months == month]:
-                frame = fetch_archive(session, dataset, day.strftime("%Y-%m-%d"))
-                if frame is not None:
-                    additions.append(frame.loc[frame.index.isin(missing)])
+            additions.append(frame.loc[frame.index.isin(remaining)])
+            # Published monthly files can omit whole days or individual candles.
+            # Ask for only the timestamps still absent after the monthly import.
+            remaining = remaining.difference(frame.index)
+        elif month < current - 1:
+            continue
+        for day in remaining.normalize().unique():
+            daily = fetch_archive(session, dataset, day.strftime("%Y-%m-%d"))
+            if daily is not None:
+                additions.append(daily.loc[daily.index.isin(remaining)])
     added = sum(map(len, additions))
     if added:
         frames = additions if old is None else [old, *additions]

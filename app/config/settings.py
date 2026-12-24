@@ -177,6 +177,18 @@ class Settings:
             data.pop("futures_workers")
         return data
 
+    def for_strategy_study(self) -> dict:
+        selection = self.BACKTEST.COMPARISON_MARKET
+        markets = ("futures", "spot") if selection == "both" else (selection,)
+        data = self._offline_config(markets, self.SYMBOL)
+        data["SYMBOL"] = list(self.SYMBOL)
+        data.pop("futures_workers")
+        for market in markets:
+            for symbol in self.SYMBOL:
+                if symbol not in data["portfolio_filters"].get(market, {}):
+                    raise SettingsError(f"Configure portfolio_filters.{market}.{symbol} for this study")
+        return data
+
     def for_backtest(self, market=None) -> dict:
         selection = market or self.BACKTEST.COMPARISON_MARKET
         markets = ("spot", "futures") if selection == "both" else (selection,)

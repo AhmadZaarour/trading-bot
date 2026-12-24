@@ -38,7 +38,7 @@ def history_hashes(config, markets):
     return {m: digest(config, m) for m in markets}
 
 
-def save_experiment(config, kind, markets, results, report, *, tester=None):
+def save_experiment(config, kind, markets, results, report, *, tester=None, table=None):
     """Publish the directory only after every file has been written successfully."""
     ROOT.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
@@ -54,6 +54,8 @@ def save_experiment(config, kind, markets, results, report, *, tester=None):
         (path / "settings.yaml").write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
         (path / "results.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         (path / "report.md").write_text(report, encoding="utf-8")
+        if table is not None:
+            pd.DataFrame(table).to_csv(path / "study.csv", index=False)
         if tester is not None:
             trades = pd.DataFrame(tester.trades) if tester.trades else pd.DataFrame(
                 columns=["symbol", "entry_time", "exit_time", "side", "entry", "exit_price", "qty", "pnl",
